@@ -3220,11 +3220,15 @@ begin
         // special behavior to handle transactions at writing
         endtix := TickCount64 + ms;
         while true do
-          if exec.Safe^.TryLockMS(ms, @fServer.fShutdownRequested, fTix64) then
+        begin
+          if not exec.Safe^.TryLockMS(ms,
+              @fServer.fShutdownRequested, fTix64) then
+          begin
+            TimeOut;
+            exit;
+          end;
           try
-            current := TRestOrm(fServer.fOrmInstance).TransactionActiveSession;
-            if (current = 0) or
-               (current = Session) then
+            if TRestOrm(fServer.fOrmInstance).TransactionCanWrite(Session, current) then
             begin
               // avoiding transaction mixups
               if exec.Mode = amLocked then
@@ -3236,20 +3240,19 @@ begin
             end;
             // if we reached here, there is a transaction on another session
             fTix64 := GetTickCount64; // update TickCount64 cache
-            ms := endtix - fTix64;
-            if ms <= 0 then
+            if (fTix64 >= endtix) or
+               fServer.fShutdownRequested then
             begin
               TimeOut; // we were not able to acquire the transaction
               exit;
             end;
+            ms := endtix - fTix64;
           finally
             exec.Safe^.UnLock;
-          end
-        else
-          begin
-            TimeOut;
-            exit;
           end;
+          // wait outside the write mutex, so the owner can commit/rollback
+          TRestOrm(fServer.fOrmInstance).WaitForTransactionChange(current, ms);
+        end;
         method := ExecuteOrmWrite;
       end;
   else

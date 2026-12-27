@@ -3580,6 +3580,14 @@ begin
   {$ifdef HAS_FPREG} // result float is returned in FP first register
   if ctxt.ResultType in [imvDouble, imvDateTime] then
     PInt64(@stack.FPRegs[FPREG_FIRST])^ := result;
+  {$ifdef FPCPOSIX}
+  {$ifdef CPUX64} // FPC x86-64 SysV expects currency to be in x87 st(0)
+  if ctxt.ResultType = imvCurrency then
+    asm
+      fild    qword ptr [result]
+    end;
+  {$endif CPUX64}
+  {$endif FPCPOSIX}
   {$else}
   {$ifdef ABIINTEL} // x87 ABI expects floats to be in st(0) FPU stack
   case ctxt.ResultType of
@@ -6376,14 +6384,14 @@ end;
 function TOnInterfaceStubExecuteParamsVariant.InputAsDocVariant(
   Kind: TInterfaceMethodParamsDocVariantKind; Options: TDocVariantOptions): variant;
 begin
-  VarClear(result{%H-});
+  ZeroClear(@result); // avoid GPF
   fMethod^.ArgsValuesAsDocVariant(Kind, TDocVariantData(result), fInput, true, Options);
 end;
 
 function TOnInterfaceStubExecuteParamsVariant.OutputAsDocVariant(
   Kind: TInterfaceMethodParamsDocVariantKind; Options: TDocVariantOptions): variant;
 begin
-  VarClear(result{%H-});
+  ZeroClear(@result); // avoid GPF
   fMethod^.ArgsValuesAsDocVariant(Kind, TDocVariantData(result), fOutput, false, Options);
 end;
 

@@ -251,6 +251,18 @@ type
     function Send(const Text, Number: RawUtf8): boolean;
   end;
 
+  /// a test interface, used by TTestServiceOrientedArchitecture
+  // - a currency result may not use the same register as a double
+  IPriceList = interface(IInvokable)
+    ['{6E1B6C0B-3E0D-4B0E-9C57-2A4D8F1C7A35}']
+    function Price(Count: integer; Marker: double): currency;
+  end;
+
+  TServicePriceList = class(TInterfacedObject, IPriceList)
+  public
+    function Price(Count: integer; Marker: double): currency;
+  end;
+
 const
   IID_ICalculator: TGuid = '{9A60C8ED-CEB2-4E09-87D4-4A16F496E5FE}';
 
@@ -3795,9 +3807,14 @@ end;
 
 procedure TTestServiceOrientedArchitecture.IntSubtractVariant(
   Ctxt: TOnInterfaceStubExecuteParamsVariant);
+var
+  v: variant;
 begin
   if Ctxt.Sender is TInterfaceMock then
     TInterfaceMock(Ctxt.Sender).TestCase.Check(Ctxt.EventParams = 'toto');
+  v := Ctxt['n1']; // the previous value should be overwritten
+  v := Ctxt.InputAsDocVariant(pdvObject);
+  Check(_Safe(v)^.Count = 2);
   Ctxt['result'] := Ctxt['n1'] - Ctxt['n2'];
   // with Ctxt do Output[0] := Input[0]-Input[1];
 end;
@@ -3805,6 +3822,12 @@ end;
 procedure TTestServiceOrientedArchitecture.IntSubtractVariantVoid(
   Ctxt: TOnInterfaceStubExecuteParamsVariant);
 begin
+end;
+
+function TServicePriceList.Price(Count: integer; Marker: double): currency;
+begin
+  // use the scaled integer directly, leaving Marker unrelated to the result
+  PInt64(@result)^ := Int64(Count) * 12345;
 end;
 
 procedure TTestServiceOrientedArchitecture.MocksAndStubs;
@@ -3818,6 +3841,61 @@ var
   HashGetUserByNameToto: cardinal;
   Stub: TInterfaceStub;
   Mock: TInterfaceMockSpy;
+
+  procedure CurrencyResults;
+  const
+    // on x64, make sure an unchanged XMM0 can't masquerade as the result
+    MARKER: double = 123.5;
+  var
+    impl, prices: IPriceList;
+    stub: TInterfaceStub;
+    factory: TInterfaceFactory;
+    exec: TInterfaceMethodExecute;
+    W: TJsonWriter;
+    expected, actual: currency;
+    json: RawUtf8;
+    n: integer;
+  begin
+    impl := TServicePriceList.Create;
+    stub := TInterfaceStub.Create(TypeInfo(IPriceList), prices);
+    for n := -10 to 10 do
+    begin
+      expected := impl.Price(n, MARKER);
+      Check(PInt64(@expected)^ = Int64(n) * 12345, 'currency native ABI');
+      stub.Returns('Price', [n, MARKER], [expected]);
+    end;
+    // consecutive calls also detect leakage of the eight x87 registers
+    for n := -10 to 10 do
+    begin
+      actual := prices.Price(n, MARKER);
+      Check(PInt64(@actual)^ = Int64(n) * 12345, 'currency client ABI');
+    end;
+    // independently check the reverse ABI, i.e. CallMethod/x64callmethod
+    factory := TInterfaceFactory.Get(TypeInfo(IPriceList));
+    exec := TInterfaceMethodExecute.Create(factory, @factory.Methods[0], []);
+    try
+      for n := -10 to 10 do
+      begin
+        W := TJsonWriter.CreateOwnedStream;
+        try
+          json := FormatUtf8('[%,123.5]', [n]);
+          if Check(exec.ExecuteJson([pointer(impl)], pointer(json), W),
+              'currency server execute') then
+          begin
+            json := W.Text;
+            Check(json <> '', 'currency server result');
+            CheckEqual(StrToCurr64(pointer(json)), Int64(n) * 12345,
+              'currency server ABI');
+          end;
+        finally
+          W.Free;
+        end;
+      end;
+    finally
+      exec.Free;
+    end;
+  end;
+
 begin
   Stub := TInterfaceStub.Create(TypeInfo(ICalculator), I).
     SetOptions([imoLogMethodCallsAndResults]);
@@ -3899,6 +3977,7 @@ begin
   Mock.Verify('GetUserByName', ['toto'], '[' + UJson + ']');
   UserRepository := nil; // will release TInterfaceMock and check Excepts*()
   SmsSender := nil;
+  CurrencyResults;
   TInterfaceStub.Create(IID_ICalculator, I).
     Executes('Subtract', IntSubtractVariantVoid, 'titi');
   check(I.Subtract(10, 20) = 0);
