@@ -9,7 +9,7 @@
   Module : rgCustomerList.pas
 
   Last modified
-    Date : 09.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -38,7 +38,7 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, Graphics, Dialogs,
-  StdCtrls, ExtCtrls, Menus, MdForms, mdGrids, rgClient, rgDtoTypes;
+  StdCtrls, ExtCtrls, Menus, MdForms, mdLayout, mdGrids, rgClient, rgDtoTypes;
 
 type
   TCustomerSelectedEvent = procedure(Sender: TObject; CustomerID: longint) of object;
@@ -51,6 +51,7 @@ type
     EditButton: TButton;
     DeleteButton: TButton;
     SearchEdit: TEdit;
+    SearchTimer: TTimer;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure FormShow(Sender: TObject);
@@ -59,17 +60,17 @@ type
     procedure EditButtonClick(Sender: TObject);
     procedure DeleteButtonClick(Sender: TObject);
     procedure SearchEditChange(Sender: TObject);
+    procedure SearchTimerTimer(Sender: TObject);
   private
     FOnCustomerSelected: TCustomerSelectedEvent;
     FSearchFilter: string;
-    FBaseHeight: Integer;
     FCustomerListGrid: TMDListGrid;
     procedure LoadCustomers;
+    { ReloadAndSelect: selects this customer, else the first one }
+    procedure ReloadAndSelect(ACustomerID: longint);
     procedure SetListGridColumns;
     procedure UpdateButtons;
-    procedure UpdateColumnWidths;
     procedure SetupLayout;
-    function GetBaseHeight: Integer;
     function GetSelectedCustomerID: longint;
     procedure DoCustomerSelected(CustomerID: longint);
     procedure CustomerListGridSelectItem(Sender: TObject; Item: TMDListItem;
@@ -77,6 +78,7 @@ type
     procedure CustomerListGridDblClick(Sender: TObject);
   public
     function GetFormMenu: TMainMenu; override;
+    procedure GetContentSize(ARows: Integer; out AWidth, AHeight: Integer); override;
     procedure RefreshList;
     property OnCustomerSelected: TCustomerSelectedEvent read FOnCustomerSelected write FOnCustomerSelected;
   end;
@@ -87,9 +89,11 @@ var
 implementation
 
 uses
+  Math,
   mormot.core.base,
   mormot.core.text,
   mormot.core.unicode,
+  rgConst,
   rgCustomerEdit;
 
 {$R *.dfm}
@@ -99,7 +103,6 @@ uses
 procedure TCustomerListForm.FormCreate(Sender: TObject);
 begin
   FSearchFilter := '';
-  FBaseHeight := GetBaseHeight;
 
   // Create TMDListGrid (replaces TListView for BUG-004 fix)
   FCustomerListGrid := TMDListGrid.Create(Self);
@@ -108,7 +111,6 @@ begin
   FCustomerListGrid.OnDblClick := CustomerListGridDblClick;
 
   SetListGridColumns;
-  SetupLayout;
 end;
 
 procedure TCustomerListForm.FormDestroy(Sender: TObject);
@@ -118,91 +120,52 @@ end;
 
 procedure TCustomerListForm.FormShow(Sender: TObject);
 begin
+  SetupLayout;
   FCustomerListGrid.Align := alClient;
-  LoadCustomers;
-  UpdateButtons;
+  FCustomerListGrid.FitColumns;
+  ReloadAndSelect(0);
 end;
 
 procedure TCustomerListForm.FormResize(Sender: TObject);
 begin
-  UpdateColumnWidths;
-end;
-
-function TCustomerListForm.GetBaseHeight: Integer;
-begin
-  Result := Canvas.TextHeight('Ag');
-  if Result < 16 then
-    Result := 16;
+  if FCustomerListGrid <> nil then
+    FCustomerListGrid.FitColumns;
 end;
 
 procedure TCustomerListForm.SetupLayout;
 var
   Margin: Integer;
-  ButtonSpacing: Integer;
-  SearchSpacing: Integer;
 begin
-  Margin := FBaseHeight div 2;
-  ButtonSpacing := FBaseHeight div 2;
-  SearchSpacing := FBaseHeight;
+  InitLayout(Canvas.TextHeight('Ag'), SearchEdit.Height, 0, 0);
+  Margin := LabelHeight div 2;
 
+  Layout.FitButtons([NewButton, EditButton, DeleteButton]);
+  ToolbarPanel.Height := NewButton.Height + 2 * Margin;
   NewButton.Left := Margin;
-  NewButton.Top := (ToolbarPanel.Height - NewButton.Height) div 2;
+  NewButton.Top := Margin;
+  Layout.PlaceRow(NewButton, [EditButton, DeleteButton],
+    LayoutSpacingFixed(Margin));
 
-  EditButton.Left := NewButton.Left + NewButton.Width + ButtonSpacing;
-  EditButton.Top := NewButton.Top;
-
-  DeleteButton.Left := EditButton.Left + EditButton.Width + ButtonSpacing;
-  DeleteButton.Top := NewButton.Top;
-
-  SearchEdit.Top := NewButton.Top;
-  SearchEdit.Left := DeleteButton.Left + DeleteButton.Width + SearchSpacing;
+  // the search field fills the rest of the row
+  SearchEdit.Left := DeleteButton.Left + DeleteButton.Width + LabelHeight;
+  SearchEdit.Top := (ToolbarPanel.Height - SearchEdit.Height) div 2;
   SearchEdit.Width := ToolbarPanel.ClientWidth - SearchEdit.Left - Margin;
   SearchEdit.Anchors := [akTop, akLeft, akRight];
 end;
 
-procedure TCustomerListForm.SetListGridColumns;
-var
-  Col: TMDListColumn;
+procedure TCustomerListForm.GetContentSize(ARows: Integer;
+  out AWidth, AHeight: Integer);
 begin
-  FCustomerListGrid.RowSelect := True;
-
-  // Column 0: Company
-  Col := FCustomerListGrid.Columns.Add;
-  Col.Caption := 'Company';
-  Col.Width := Round(18 * FBaseHeight);
-
-  // Column 1: City
-  Col := FCustomerListGrid.Columns.Add;
-  Col.Caption := 'City';
-  Col.Width := Round(12 * FBaseHeight);
+  AWidth := Max(FCustomerListGrid.FitWidth, SearchEdit.Left +
+    LayoutEditWidth(Self, [SampleCity]) + LabelHeight div 2);
+  AHeight := ToolbarPanel.Height + FCustomerListGrid.RowsHeight(ARows);
 end;
 
-procedure TCustomerListForm.UpdateColumnWidths;
-var
-  AvailableWidth: Integer;
-  CompanyWidth: Integer;
-  CityWidth: Integer;
-  MinCompanyWidth: Integer;
-  MinCityWidth: Integer;
+procedure TCustomerListForm.SetListGridColumns;
 begin
-  if FCustomerListGrid = nil then Exit;
-  if FCustomerListGrid.Columns.Count < 2 then Exit;
-
-  MinCompanyWidth := Round(12 * FBaseHeight);
-  MinCityWidth := Round(8 * FBaseHeight);
-
-  AvailableWidth := FCustomerListGrid.Width - 24;
-
-  CompanyWidth := (AvailableWidth * 60) div 100;
-  CityWidth := AvailableWidth - CompanyWidth;
-
-  if CompanyWidth < MinCompanyWidth then
-    CompanyWidth := MinCompanyWidth;
-  if CityWidth < MinCityWidth then
-    CityWidth := MinCityWidth;
-
-  FCustomerListGrid.Columns[0].Width := CompanyWidth;
-  FCustomerListGrid.Columns[1].Width := CityWidth;
+  FCustomerListGrid.RowSelect := True;
+  FCustomerListGrid.AddColumn('Company', SampleCompany, taLeftJustify, True);
+  FCustomerListGrid.AddColumn('City', SampleCity, taLeftJustify, True);
 end;
 
 procedure TCustomerListForm.LoadCustomers;
@@ -247,6 +210,21 @@ begin
   finally
     FCustomerListGrid.Items.EndUpdate;
   end;
+end;
+
+procedure TCustomerListForm.ReloadAndSelect(ACustomerID: longint);
+begin
+  // the invoices are loaded once, for the final selection
+  FCustomerListGrid.OnSelectItem := nil;
+  try
+    LoadCustomers;
+    if not FCustomerListGrid.SelectByData(Pointer(PtrInt(ACustomerID))) then
+      FCustomerListGrid.ItemIndex := 0;
+  finally
+    FCustomerListGrid.OnSelectItem := CustomerListGridSelectItem;
+  end;
+  UpdateButtons;
+  DoCustomerSelected(GetSelectedCustomerID);
 end;
 
 procedure TCustomerListForm.UpdateButtons;
@@ -295,7 +273,7 @@ begin
   try
     EditForm.NewCustomer;
     if EditForm.ModalResult = mrOk then
-      RefreshList;
+      ReloadAndSelect(EditForm.CustomerID);
   finally
     EditForm.Free;
   end;
@@ -348,15 +326,21 @@ end;
 
 procedure TCustomerListForm.SearchEditChange(Sender: TObject);
 begin
+  // every query goes to the server: wait for a typing pause
+  SearchTimer.Enabled := False;
+  SearchTimer.Enabled := True;
+end;
+
+procedure TCustomerListForm.SearchTimerTimer(Sender: TObject);
+begin
+  SearchTimer.Enabled := False;
   FSearchFilter := SearchEdit.Text;
-  LoadCustomers;
-  UpdateButtons;
+  RefreshList;
 end;
 
 procedure TCustomerListForm.RefreshList;
 begin
-  LoadCustomers;
-  UpdateButtons;
+  ReloadAndSelect(GetSelectedCustomerID);
 end;
 
 function TCustomerListForm.GetFormMenu: TMainMenu;

@@ -9,7 +9,7 @@
   Module : rgPaymentEntry.pas
 
   Last modified
-    Date : 13.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -98,6 +98,7 @@ procedure TPaymentEntryForm.FormCreate(Sender: TObject);
 begin
   FInvoiceID := 0;
   FPaymentSuccessful := False;
+  EditDate.OnChange := DateEditChange;
 end;
 
 procedure TPaymentEntryForm.FormShow(Sender: TObject);
@@ -107,14 +108,18 @@ end;
 
 procedure TPaymentEntryForm.SetupLayout;
 begin
-  InitLayout(LabelInvoice.Height, EditAmount.Height,
-    6.0 * LabelInvoice.Height, 10.0 * LabelInvoice.Height);
+  InitLayout(Canvas.TextHeight('Ag'), EditAmount.Height,
+    LayoutLabelWidth(Self, [LabelInvoice, LabelOpenAmount, LabelAmount,
+      LabelDate]),
+    LayoutEditWidth(Self, [SampleMoney, SampleDate]));
 
   // Prepare left-column labels
   PrepareLabel(LabelInvoice);
   PrepareLabel(LabelInvoiceNo);
   PrepareLabel(LabelOpenAmount);
   PrepareLabel(LabelOpenValue);
+  LabelInvoiceNo.Width := EditWidth;
+  LabelOpenValue.Width := EditWidth;
   PrepareLabelEdit(LabelAmount, EditAmount);
   PrepareLabelEdit(LabelDate, EditDate);
 
@@ -135,6 +140,7 @@ begin
   Layout.PlaceBelow(LabelAmount, LabelDate, 0.5);
   Layout.PlaceRight(LabelDate, EditDate, 1.0);
 
+  Layout.FitButtons([SaveButton, CancelButton]);
   // Place buttons below last edit
   Layout.PlaceBelowRight(EditDate, CancelButton, 1.0);
   Layout.PlaceLeft(CancelButton, SaveButton, 0.5);
@@ -159,7 +165,7 @@ var
 begin
   Result := False;
 
-  if not TryStrToCurr(EditAmount.Text, Amount) then
+  if not TryStrToMoney(EditAmount.Text, Amount) then
   begin
     ShowMessage('Please enter a valid amount.');
     EditAmount.SetFocus;

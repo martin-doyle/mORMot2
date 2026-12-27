@@ -50,6 +50,18 @@ const
   ConfigFileName = 'rechnung.config';
   { Path }
   IniDataPath = 'Data';
+  { Longest texts to show, for column and field widths;
+    money and dates: SampleMoney, SampleDate }
+  SampleCompany = 'Cayman Divers World Unlimited';
+  SampleAddress = '63365 Nez Perce Street, Suite 88';
+  SampleCity = 'Santa Catalina Island';
+  SampleOrderNo = '999999';
+  SampleDescription = 'Depth/Pressure Gauge (Digital)';
+  { Visible grid rows; dialogs show fewer, at least MinGridRows, on a low screen }
+  ReportRows = 15;
+  InvoiceItemRows = 8;
+  MinListRows = 5;                       // lists of the main window
+  MinGridRows = 2;
 
 resourcestring
   { Messages }
@@ -59,6 +71,16 @@ resourcestring
   mErrorEmptyEndDate = 'The end date field must be filled in.';
   mErrorEndDateFormat = 'Please enter a valid end date.';
   mConfirmCancelChanges = 'Are you sure you want to cancel your changes?';
+  mErrorInvalidDate = 'Please enter a valid date (%s).';
+  mErrorPeriodOrder = 'From Date must be before or equal to To Date.';
+  { Periods of the reports }
+  mPeriodAll = 'All';
+  mPeriodLast12Months = 'Last 12 months';
+  mPeriodThisMonth = 'This month';
+  mPeriodLastMonth = 'Last month';
+  mPeriodThisYear = 'This year';
+  mPeriodLastYear = 'Last year';
+  mPeriodCustom = 'Custom';
 
 var
   DataPath: string;

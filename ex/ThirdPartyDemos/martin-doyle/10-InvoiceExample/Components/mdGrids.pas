@@ -10,7 +10,7 @@
     Inspired by mORMot2 TOrmTableToGrid pattern.
 
   Last modified
-    Date : 01.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -38,12 +38,16 @@ unit mdGrids;
 interface
 
 uses
-  Classes, SysUtils, Controls, Graphics, Grids, Forms, StdCtrls,
+  Classes, SysUtils, Controls, Graphics, Grids, Forms, StdCtrls, Menus,
   {$IFDEF FPC}
   LCLType, LCLIntf, Themes
   {$ELSE}
   Windows
   {$ENDIF};
+
+const
+  // the VCL shows the bars of ssBoth only when needed
+  AutoScrollBars = {$IFDEF FPC}ssAutoBoth{$ELSE}ssBoth{$ENDIF};
 
 type
   TMDListGrid = class;
@@ -59,6 +63,8 @@ type
     FAlignment: TAlignment;
     FMinWidth: Integer;
     FMaxWidth: Integer;
+    FSample: string;
+    FStretch: Boolean;
     procedure SetCaption(const Value: string);
     procedure SetWidth(Value: Integer);
     procedure SetAlignment(Value: TAlignment);
@@ -73,6 +79,10 @@ type
     property Alignment: TAlignment read FAlignment write SetAlignment default taLeftJustify;
     property MinWidth: Integer read FMinWidth write FMinWidth default 20;
     property MaxWidth: Integer read FMaxWidth write FMaxWidth default 1000;
+    { Sample: the longest text the column has to show completely }
+    property Sample: string read FSample write FSample;
+    { Stretch: the column shares the width the other columns leave }
+    property Stretch: Boolean read FStretch write FStretch default False;
   end;
 
   //==========================================================================
@@ -177,6 +187,10 @@ type
       var CanSelect: Boolean);
     procedure GridDblClick(Sender: TObject);
     procedure GridKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure GridMouseDown(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Integer);
+    function GetGridPopupMenu: TPopupMenu;
+    procedure SetGridPopupMenu(AValue: TPopupMenu);
 
     // Drawing
     procedure DrawHeaderCell(ACol: Integer; const ARect: TRect);
@@ -185,11 +199,22 @@ type
     procedure DrawCellText(const ARect: TRect; const AText: string;
       AAlignment: TAlignment);
 
+    { FrameSize: both border lines in one direction, AMetric SM_CXEDGE or SM_CYEDGE }
+    function FrameSize(AMetric: Integer): Integer;
+    { NeededWidth: column width for its bold heading and, if wanted, the sample }
+    function NeededWidth(ACol: Integer; AWithSample: Boolean): Integer;
+    {$IFNDEF FPC}
+    { FitRowHeight: row height for the font as in the LCL, not 24 pixels }
+    procedure FitRowHeight;
+    {$ENDIF}
+
     // Property accessors
     function GetSelected: TMDListItem;
     procedure SetItemIndex(Value: Integer);
     procedure SetRowSelect(Value: Boolean);
     procedure SetShowHeader(Value: Boolean);
+    function GetScrollBars: TScrollStyle;
+    procedure SetScrollBars(Value: TScrollStyle);
 
   protected
     procedure Resize; override;
@@ -201,6 +226,23 @@ type
 
     procedure Invalidate; override;
     function ItemAtPos(X, Y: Integer): TMDListItem;
+    { SelectByData: select and show the item with this Data; false if none }
+    function SelectByData(AData: Pointer): Boolean;
+    { SelectNext: move the selection by ADelta rows (e.g. from a search field) }
+    procedure SelectNext(ADelta: Integer);
+    procedure SetFocus; override;
+    { RowsHeight: control height that shows the header and ARows data rows }
+    function RowsHeight(ARows: Integer): Integer;
+    { ColumnsWidth: width the columns may fill, a vertical scroll bar reserved }
+    function ColumnsWidth: Integer;
+    { AddColumn: column with a width for heading and sample, see FitColumns }
+    procedure AddColumn(const ACaption, ASample: string;
+      AAlignment: TAlignment = taLeftJustify; AStretch: Boolean = False);
+    { FitWidth: control width that shows all headings and samples }
+    function FitWidth: Integer;
+    { FitColumns: sets all column widths; stretch columns share the rest and
+      shrink to their heading if the control is narrower than FitWidth }
+    procedure FitColumns;
 
     property Selected: TMDListItem read GetSelected;
     property ItemIndex: Integer read FItemIndex write SetItemIndex;
@@ -210,6 +252,7 @@ type
     property Items: TMDListItems read FItems;
     property RowSelect: Boolean read FRowSelect write SetRowSelect default True;
     property ShowHeader: Boolean read FShowHeader write SetShowHeader default True;
+    property ScrollBars: TScrollStyle read GetScrollBars write SetScrollBars default AutoScrollBars;
     property OnSelectItem: TMDListSelectItemEvent read FOnSelectItem write FOnSelectItem;
     property OnDblClick: TNotifyEvent read FOnDblClick write FOnDblClick;
 
@@ -226,7 +269,9 @@ type
     property ParentColor;
     property ParentFont;
     property ParentShowHint;
-    property PopupMenu;
+    // on the inner grid too: it has the focus and receives the right click;
+    // its shortcuts then apply only while the grid has the focus
+    property PopupMenu: TPopupMenu read GetGridPopupMenu write SetGridPopupMenu;
     property ShowHint;
     property TabOrder;
     property TabStop default True;
@@ -234,6 +279,12 @@ type
   end;
 
 implementation
+
+uses
+  Math;
+
+const
+  CellPadding = 4;   // pixels left and right of a cell text
 
 //============================================================================
 // TMDListColumn
@@ -261,6 +312,8 @@ begin
     FAlignment := Src.Alignment;
     FMinWidth := Src.MinWidth;
     FMaxWidth := Src.MaxWidth;
+    FSample := Src.Sample;
+    FStretch := Src.Stretch;
     Changed(False);
   end
   else
@@ -459,11 +512,14 @@ end;
 
 procedure TMDListItems.BeginUpdate;
 begin
+  // Only forward to FGrid on transition 0 -> 1 so nested calls stay balanced
+  // with the matching EndUpdate below.
+  if FUpdateCount = 0 then
+    {$IFDEF FPC}
+    if (FOwner <> nil) and (FOwner.FGrid <> nil) then
+      FOwner.FGrid.BeginUpdate;
+    {$ENDIF}
   Inc(FUpdateCount);
-  {$IFDEF FPC}
-  if (FOwner <> nil) and (FOwner.FGrid <> nil) then
-    FOwner.FGrid.BeginUpdate;
-  {$ENDIF}
 end;
 
 procedure TMDListItems.EndUpdate;
@@ -504,6 +560,9 @@ begin
   FItemIndex := -1;
   FPreviousItemIndex := -1;
 
+  ParentColor := False; // the VCL would take the color of the form
+  Color := clWindow;
+
   // Create collections
   FColumns := TMDListColumns.Create(Self);
   FItems := TMDListItems.Create(Self);
@@ -513,7 +572,8 @@ begin
   FGrid.Parent := Self;
   FGrid.Align := alClient;
   FGrid.BorderStyle := bsSingle;
-  FGrid.ScrollBars := ssBoth;
+  // a permanent horizontal bar would cover a row counted by RowsHeight
+  FGrid.ScrollBars := AutoScrollBars;
   FGrid.DefaultDrawing := False;
   FGrid.FixedCols := 0;
   FGrid.RowCount := 2;
@@ -528,6 +588,7 @@ begin
   FGrid.OnSelectCell := GridSelectCell;
   FGrid.OnDblClick := GridDblClick;
   FGrid.OnKeyDown := GridKeyDown;
+  FGrid.OnMouseDown := GridMouseDown;
 end;
 
 destructor TMDListGrid.Destroy;
@@ -575,7 +636,9 @@ begin
   begin
     FGrid.ColCount := FColumns.Count;
     for i := 0 to FColumns.Count - 1 do
-      FGrid.ColWidths[i] := FColumns[i].Width;
+      // the VCL adds the grid line to the width, the LCL includes it
+      FGrid.ColWidths[i] := FColumns[i].Width
+        {$IFNDEF FPC} - FGrid.GridLineWidth {$ENDIF};
   end
   else
   begin
@@ -742,7 +805,17 @@ begin
 
   // Text color
   FGrid.Canvas.Font := Self.Font;
-  if gdSelected in State then
+  {$IFDEF DARWIN}
+  // clHighlightText of Cocoa is the black text of a selection without focus
+  if (gdSelected in State) and FGrid.Focused then
+    FGrid.Canvas.Font.Color := clWhite
+  else
+  {$ENDIF}
+  if (gdSelected in State)
+     {$IFDEF FPC}
+     // the themed selection without focus is light grey
+     and (FGrid.Focused or not ThemeServices.ThemesEnabled)
+     {$ENDIF} then
     FGrid.Canvas.Font.Color := clHighlightText
   else
     FGrid.Canvas.Font.Color := Self.Font.Color;
@@ -774,13 +847,13 @@ begin
 
   case AAlignment of
     taLeftJustify:
-      X := ARect.Left + 4;
+      X := ARect.Left + CellPadding;
     taRightJustify:
-      X := ARect.Right - TextWidth - 4;
+      X := ARect.Right - TextWidth - CellPadding;
     taCenter:
       X := ARect.Left + (ARect.Right - ARect.Left - TextWidth) div 2;
   else
-    X := ARect.Left + 4;
+    X := ARect.Left + CellPadding;
   end;
 
   // Clip text to cell
@@ -857,6 +930,82 @@ begin
   end;
 end;
 
+procedure TMDListGrid.GridMouseDown(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Integer);
+var
+  ACol, ARow, DataRow: Integer;
+begin
+  // the context menu acts on the row under the mouse
+  if (Button <> mbRight) or NotDefined then
+    Exit;
+  FGrid.MouseToCell(X, Y, ACol, ARow);
+  if FShowHeader then
+    DataRow := ARow - 1
+  else
+    DataRow := ARow;
+  if (DataRow >= 0) and (DataRow < FItems.Count) then
+  begin
+    ItemIndex := DataRow;
+    if Assigned(FOnSelectItem) then
+      FOnSelectItem(Self, FItems[DataRow], True);
+  end;
+end;
+
+function TMDListGrid.GetGridPopupMenu: TPopupMenu;
+begin
+  Result := inherited PopupMenu;
+end;
+
+procedure TMDListGrid.SetGridPopupMenu(AValue: TPopupMenu);
+begin
+  inherited PopupMenu := AValue;
+  if FGrid <> nil then
+    FGrid.PopupMenu := AValue;
+end;
+
+procedure TMDListGrid.SelectNext(ADelta: Integer);
+var
+  Index: Integer;
+begin
+  if FItems.Count = 0 then
+    Exit;
+  Index := FItemIndex + ADelta;
+  if Index < 0 then
+    Index := 0;
+  if Index > FItems.Count - 1 then
+    Index := FItems.Count - 1;
+  if Index = FItemIndex then
+    Exit;
+  ItemIndex := Index;
+  if Assigned(FOnSelectItem) then
+    FOnSelectItem(Self, FItems[Index], True);
+end;
+
+procedure TMDListGrid.SetFocus;
+begin
+  // the inner grid takes the keys
+  if FGrid.CanFocus then
+    FGrid.SetFocus
+  else
+    inherited SetFocus;
+end;
+
+function TMDListGrid.SelectByData(AData: Pointer): Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  if AData = nil then
+    Exit;
+  for i := 0 to FItems.Count - 1 do
+    if FItems[i].Data = AData then
+    begin
+      ItemIndex := i;
+      Result := True;
+      Exit;
+    end;
+end;
+
 function TMDListGrid.GetSelected: TMDListItem;
 begin
   if (FItemIndex >= 0) and (FItemIndex < FItems.Count) then
@@ -907,6 +1056,114 @@ procedure TMDListGrid.Resize;
 begin
   inherited Resize;
   // Grid handles resize via alClient
+end;
+
+function TMDListGrid.GetScrollBars: TScrollStyle;
+begin
+  Result := FGrid.ScrollBars;
+end;
+
+procedure TMDListGrid.SetScrollBars(Value: TScrollStyle);
+begin
+  FGrid.ScrollBars := Value;
+end;
+
+function TMDListGrid.FrameSize(AMetric: Integer): Integer;
+begin
+  // Cocoa reports 0 but draws a line of one pixel
+  Result := 2 * Max(GetSystemMetrics(AMetric), 1);
+end;
+
+{$IFNDEF FPC}
+procedure TMDListGrid.FitRowHeight;
+begin
+  FGrid.Canvas.Font := Self.Font;
+  FGrid.DefaultRowHeight := FGrid.Canvas.TextHeight('Ag') + 6;
+end;
+{$ENDIF}
+
+function TMDListGrid.RowsHeight(ARows: Integer): Integer;
+begin
+  {$IFNDEF FPC}
+  FitRowHeight;
+  {$ENDIF}
+  if FShowHeader then
+    Inc(ARows);
+  Result := ARows * (FGrid.DefaultRowHeight
+    {$IFNDEF FPC} + FGrid.GridLineWidth {$ENDIF}) + FrameSize(SM_CYEDGE);
+end;
+
+function TMDListGrid.ColumnsWidth: Integer;
+begin
+  Result := Width - FrameSize(SM_CXEDGE) - GetSystemMetrics(SM_CXVSCROLL);
+end;
+
+procedure TMDListGrid.AddColumn(const ACaption, ASample: string;
+  AAlignment: TAlignment; AStretch: Boolean);
+var
+  Col: TMDListColumn;
+begin
+  Col := FColumns.Add;
+  Col.Caption := ACaption;
+  Col.Sample := ASample;
+  Col.Alignment := AAlignment;
+  Col.Stretch := AStretch;
+end;
+
+function TMDListGrid.NeededWidth(ACol: Integer; AWithSample: Boolean): Integer;
+begin
+  // same fonts as DrawHeaderCell and DrawDataCell
+  FGrid.Canvas.Font := Self.Font;
+  FGrid.Canvas.Font.Style := [fsBold];
+  Result := FGrid.Canvas.TextWidth(FColumns[ACol].Caption);
+  FGrid.Canvas.Font.Style := [];
+  if AWithSample then
+    Result := Max(Result, FGrid.Canvas.TextWidth(FColumns[ACol].Sample));
+  Result := Result + 2 * CellPadding + FGrid.GridLineWidth;
+end;
+
+function TMDListGrid.FitWidth: Integer;
+var
+  i: Integer;
+begin
+  Result := Width - ColumnsWidth;
+  for i := 0 to FColumns.Count - 1 do
+    Result := Result + NeededWidth(i, True);
+end;
+
+procedure TMDListGrid.FitColumns;
+var
+  i, W, Rest, StretchCount: Integer;
+begin
+  if NotDefined then
+    Exit;
+  {$IFNDEF FPC}
+  FitRowHeight;
+  {$ENDIF}
+  Rest := Width - FitWidth;
+  StretchCount := 0;
+  for i := 0 to FColumns.Count - 1 do
+    if FColumns[i].Stretch then
+      Inc(StretchCount);
+  FColumns.BeginUpdate;
+  try
+    for i := 0 to FColumns.Count - 1 do
+    begin
+      W := NeededWidth(i, True);
+      if FColumns[i].Stretch then
+      begin
+        Inc(W, Rest div StretchCount);
+        Dec(Rest, Rest div StretchCount);
+        Dec(StretchCount);
+        W := Max(W, NeededWidth(i, False));
+      end;
+      if W > FColumns[i].MaxWidth then
+        FColumns[i].MaxWidth := W;
+      FColumns[i].Width := W;
+    end;
+  finally
+    FColumns.EndUpdate;
+  end;
 end;
 
 procedure TMDListGrid.Loaded;

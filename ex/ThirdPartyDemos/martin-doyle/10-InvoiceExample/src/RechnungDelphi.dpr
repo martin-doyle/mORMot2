@@ -45,6 +45,8 @@ uses
   Classes,
   {$IFDEF FPC}
     Interfaces, // this includes the LCL widgetset
+  {$ELSE}
+    XPMan, // manifest for the Windows themes
   {$ENDIF FPC}
   SysUtils,
   mormot.core.base,

@@ -6,6 +6,7 @@ object MainForm: TMainForm
   Caption = 'Rechnung'
   Menu = MainMenu
   ParentFont = True
+  Position = poScreenCenter
   WindowState = wsMaximized
   OnCreate = FormCreate
   OnDestroy = FormDestroy

@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **mdLayout** framework provides a generic, reusable layout system for Lazarus/FPC applications that works across all platforms without using anchors or RAD-style constraints.
+The **mdLayout** framework provides a generic, reusable layout system for Lazarus/FPC and Delphi 7 applications that works across all platforms without using anchors or RAD-style constraints.
 
 ## Key Features
 
@@ -88,6 +88,31 @@ Margins := LayoutMarginsCustom(10, 10, 20, 20, 15);
 // Left, Top, Right, Bottom, Middle
 ```
 
+## Widths from Texts
+
+The ratio of text width to text height differs from font to font, so a multiple of the text height is no
+width. These functions measure the longest text with the font of the form; frame, arrow and gaps are
+shares of the text height. An `&` of a caption is not counted:
+
+```pascal
+LayoutTextWidth(Self, [Text1, Text2]);        // widest text
+LayoutEditWidth(Self, [SampleCompany]);       // TEdit that shows the text
+LayoutComboWidth(Self, PeriodCombo);          // widest item (set AutoSize := False for Cocoa)
+LayoutCheckBoxWidth(Self, OpenCheckBox);
+LayoutLabelWidth(Self, [LabelA, LabelB]);     // common width for the widest caption
+Layout.FitButtons([SaveButton, CancelButton]);  // common width for the widest caption
+EditDate.FittingWidth;                        // TDateEdit of mdDateEdit: date and format hint
+```
+
+Grid columns get their width from heading and sample text:
+
+```pascal
+Grid.AddColumn('Company', SampleCompany, taLeftJustify, True);  // True: takes the rest
+Grid.AddColumn('Total', SampleMoney, taRightJustify);
+Grid.Width := Grid.FitWidth;    // all headings and samples visible
+Grid.FitColumns;                // after every change of the grid width
+```
+
 ## Main Methods
 
 ### TLayoutHelper.Place
@@ -150,7 +175,20 @@ MaxWidth := Layout.CalculateMaxWidth([Label1, Label2, Label3]);
 
 ### TLayoutHelper.AutoSizeForm
 
-Automatically resize form to fit content:
+Automatically resize form to fit content. The form never gets larger than the usable screen
+(`MaxClientWidth`, `MaxClientHeight`); content that does not fit is reached with scroll bars. A form with
+a grid reduces the rows first:
+
+```pascal
+Rows := ReportRows;
+PlaceControls(Rows);
+while (Rows > MinGridRows) and (Layout.ContentHeight > Layout.MaxClientHeight) do
+begin
+  Dec(Rows);
+  PlaceControls(Rows);
+end;
+Layout.AutoSizeForm;
+```
 
 ```pascal
 // Auto-size with optional minimums
@@ -294,9 +332,10 @@ The framework automatically handles platform differences:
 ## Best Practices
 
 1. **Always call AdjustForPlatform early** in FormShow
-2. **Use proportional spacing** for controls that scale with font size
-3. **Use fixed spacing** for pixel-perfect layouts (buttons, toolbars)
-4. **Calculate margins from control heights** for adaptive sizing
+2. **Take widths from texts**, never from pixels or multiples of the text height
+3. **Take gaps and margins from the text height**. Proportional spacing is a share of the height of the
+   reference control: below a grid use `LayoutSpacingFixed(Round(0.5 * LabelHeight))`
+4. **Set `AutoSize := False`** for combo boxes: Cocoa shrinks them otherwise
 5. **Call AutoSizeForm** after placing all controls
 6. **Free the Layout helper** in try/finally block
 
@@ -341,6 +380,83 @@ begin
   end;
 end;
 ```
+
+## Panel-Free Forms
+
+**Do not use `TPanel` as a layout container in edit or dialog forms.**
+
+Panels assign child controls coordinates *relative to the panel*, which conflicts with
+`TLayoutHelper` calculating absolute positions on the form. Panels with `Align` properties
+also claim space from the form client area before `AutoSizeForm` runs, distorting the result.
+
+### When panels are NOT acceptable
+
+- Wrapping input fields (`HeaderPanel`, `FooterPanel`, ...)
+- Wrapping action buttons (`ButtonPanel`)
+- Wrapping summary/totals labels (`TotalsPanel`)
+- Nested toolbar panels inside content panels
+
+### When panels ARE acceptable
+
+- Visual groupbox alternative with a visible border (`BevelOuter <> bvNone`) around a
+  static-size group of read-only fields
+- Status bars or toolbars in the **main window** (`rgMain`) only — not in dialogs
+
+### Resizable forms (FormResize)
+
+Only for list forms (child windows in the main window workspace, sized by the main window).
+Modal dialogs are `bsDialog` without `OnResize` and size themselves with `AutoSizeForm`;
+a grid in a dialog gets its height from `TMDListGrid.RowsHeight(ARows)`.
+Such a dialog overrides `PlaceRows(ARows)` and calls `FitRows(ARows, AMinRows)`, which shows fewer
+rows on a low screen and ends with `AutoSizeForm`.
+
+For list forms, extract layout code into a dedicated `SetupLayout` procedure and call it
+from both `FormShow` and `FormResize`:
+
+```pascal
+procedure TMyResizableForm.SetupLayout;
+var
+  LabelH: Integer;
+begin
+  // Text height, not LabelFoo.Height: PrepareLabel changes the label height,
+  // a second call would start from a larger base
+  LabelH := Canvas.TextHeight('Ag');
+  InitLayout(LabelH, EditFoo.Height, LayoutLabelWidth(Self, [LabelFoo]),
+    LayoutEditWidth(Self, [SampleCompany]));
+
+  // Place header controls
+  LabelFoo.SetBounds(Layout.Margins.Left, Layout.Margins.Top, ...);
+  Layout.Place(LabelFoo, EditFoo, ldRight, 1.0);
+  // ...
+
+  // Place footer controls relative to ClientHeight
+  SaveButton.SetBounds(
+    ClientWidth  - Layout.Margins.Right  - SaveButton.Width,
+    ClientHeight - Layout.Margins.Bottom - SaveButton.Height,
+    SaveButton.Width, SaveButton.Height);
+
+  // Stretch middle control (grid, memo, ...) to fill remaining space
+  Grid.SetBounds(
+    Layout.Margins.Left,
+    HeaderBottom,
+    ClientWidth - Layout.Margins.Left - Layout.Margins.Right,
+    FooterTop - HeaderBottom);
+end;
+
+procedure TMyResizableForm.FormShow(Sender: TObject);
+begin
+  SetupLayout;
+end;
+
+procedure TMyResizableForm.FormResize(Sender: TObject);
+begin
+  if Layout <> nil then
+    SetupLayout;
+end;
+```
+
+> `Layout` is the `TLayoutHelper` field provided by `TMDChildForm`. It is `nil` before
+> `FormShow`, so the nil-check in `FormResize` prevents premature calls.
 
 ## See Also
 

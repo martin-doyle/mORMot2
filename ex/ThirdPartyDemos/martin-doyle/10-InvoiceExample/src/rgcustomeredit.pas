@@ -91,6 +91,8 @@ type
     function GetFormMenu: TMainMenu; override;
     procedure ShowCustomer(ACustomerID: longint);
     procedure NewCustomer;
+    { CustomerID: of the shown or newly created customer }
+    property CustomerID: longint read FCustomerID;
   end;
 
 var
@@ -115,8 +117,10 @@ end;
 
 procedure TCustomerEditForm.SetupLayout;
 begin
-  InitLayout(LabelCustomerNo.Height, EditCustomerNo.Height,
-    7.0 * LabelCustomerNo.Height, 18.75 * LabelCustomerNo.Height);
+  InitLayout(Canvas.TextHeight('Ag'), EditCustomerNo.Height,
+    LayoutLabelWidth(Self, [LabelCustomerNo, LabelCompany, LabelPhone, LabelFax,
+      LabelAddress, LabelZip, LabelCity, LabelCountry]),
+    LayoutEditWidth(Self, [SampleCompany, SampleAddress]));
 
   // Prepare label-edit pairs: AutoSize off, uniform sizes, text centered, FocusControl
   PrepareLabelEdit(LabelCustomerNo, EditCustomerNo);
@@ -157,6 +161,7 @@ begin
   Layout.PlaceBelow(LabelCity, LabelCountry, 0.5);
   Layout.PlaceRight(LabelCountry, EditCountry, 1.0);
 
+  Layout.FitButtons([SaveButton, CancelButton]);
   // Place buttons below last edit, right-aligned to edit's right edge
   Layout.PlaceBelowRight(EditCountry, CancelButton, 1.0);
   Layout.PlaceLeft(CancelButton, SaveButton, 0.5);
@@ -295,7 +300,6 @@ end;
 procedure TCustomerEditForm.SaveButtonClick(Sender: TObject);
 var
   Customer: TDtoCustomer;
-  NewID: longint;
   Res: TCustomerEditResult;
 begin
   if Trim(EditCustomerNo.Text) = '' then
@@ -325,7 +329,7 @@ begin
   Customer.Country := StringToUtf8(Trim(EditCountry.Text));
 
   if FormMode = fmInsert then
-    Res := RgServices.CustomerService.CreateCustomer(Customer, NewID)
+    Res := RgServices.CustomerService.CreateCustomer(Customer, FCustomerID)
   else
     Res := RgServices.CustomerService.UpdateCustomer(FCustomerID, Customer);
 

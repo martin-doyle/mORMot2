@@ -86,7 +86,11 @@ type
   { TRgPaymentService }
 
   TRgPaymentService = class(TInjectableObjectRest, IRgPaymentService)
+  private
+    FPaymentLock: TOSLock; // the sicShared instance is called from several threads
   public
+    procedure AfterConstruction; override;
+    destructor Destroy; override;
     function AddPayment(AInvoiceID: longint; AAmount: currency; ADate: TDateTime): TPaymentResult;
     function GetInvoiceOpenAmount(AInvoiceID: longint; out AOpenAmount: currency): TPaymentResult;
   end;
@@ -107,9 +111,9 @@ type
       out AItems: TDtoOpenItemDynArray): integer;
     function GetPaymentReceiptsReport(AFromDate, AToDate: TDateTime;
       out AItems: TDtoPaymentReceiptDynArray): integer;
-    function GetCustomerRevenueReport(AYear: integer;
+    function GetCustomerRevenueReport(AFromDate, AToDate: TDateTime;
       out AItems: TDtoCustomerRevenueDynArray): integer;
-    function GetMonthlyOverviewReport(AYear: integer;
+    function GetMonthlyOverviewReport(AFromDate, AToDate: TDateTime;
       out AItems: TDtoMonthlyOverviewDynArray; out ATotals: TDtoMonthlyOverview): integer;
   end;
 
@@ -466,16 +470,46 @@ begin
   end;
 end;
 
+// fill the fields edited by the user, and never the payment fields
+function InvoiceToOrder(const AInvoice: TDtoInvoiceSave;
+  AOrder: TOrmCustomerOrder): TInvoiceEditResult;
+var
+  Item: TItem;
+  i: integer;
+begin
+  Result := ierInvalidDiscount;
+  for i := 0 to High(AInvoice.Items) do
+    if (AInvoice.Items[i].Discount < 0) or
+       (AInvoice.Items[i].Discount > 100) then
+      Exit;
+
+  AOrder.OrderNo := AInvoice.OrderNo;
+  AOrder.SaleDate := TimeLogFromDateTime(AInvoice.SaleDate);
+  AOrder.ShipDate := 0;
+  if AInvoice.ShipDate > 0 then
+    AOrder.ShipDate := TimeLogFromDateTime(AInvoice.ShipDate);
+  AOrder.Items.Clear;
+  for i := 0 to High(AInvoice.Items) do
+  begin
+    Item := TItem(AOrder.Items.Add);
+    Item.Position := i + 1;
+    Item.PartNo := AInvoice.Items[i].PartNo;
+    Item.Description := AInvoice.Items[i].Description;
+    Item.Quantity := AInvoice.Items[i].Quantity;
+    Item.ListPrice := AInvoice.Items[i].ListPrice;
+    Item.Discount := AInvoice.Items[i].Discount;
+  end;
+  AOrder.ItemsTotal := AOrder.CalculateTotal;
+  Result := ierSuccess;
+end;
+
 function TRgInvoiceService.CreateInvoice(ACustomerID: longint;
   const AInvoice: TDtoInvoiceSave; out ANewID: longint): TInvoiceEditResult;
 var
   Order: TOrmCustomerOrder;
   Customer: TOrmCustomer;
-  Item: TItem;
-  i: integer;
 begin
   ANewID := 0;
-  Result := ierDatabaseError;
 
   if Trim(AInvoice.OrderNo) = '' then
   begin
@@ -494,28 +528,14 @@ begin
 
     Order := TOrmCustomerOrder.Create;
     try
+      Result := InvoiceToOrder(AInvoice, Order);
+      if Result <> ierSuccess then
+        Exit;
       Order.Customer := Customer.AsTOrm;
-      Order.OrderNo := AInvoice.OrderNo;
-      Order.SaleDate := TimeLogFromDateTime(AInvoice.SaleDate);
-      Order.ShipDate := TimeLogFromDateTime(AInvoice.ShipDate);
-      Order.AmountPaid := 0;
-
-      // Build TItemCollection from DTO items and calculate total
-      for i := 0 to Length(AInvoice.Items) - 1 do
-      begin
-        Item := TItem(Order.Items.Add);
-        Item.Position := i + 1;
-        Item.PartNo := AInvoice.Items[i].PartNo;
-        Item.Description := AInvoice.Items[i].Description;
-        Item.Quantity := AInvoice.Items[i].Quantity;
-        Item.ListPrice := AInvoice.Items[i].ListPrice;
-        Item.Discount := AInvoice.Items[i].Discount;
-      end;
-      Order.ItemsTotal := Order.CalculateTotal;
 
       ANewID := Self.Server.Orm.Add(Order, True);
-      if ANewID > 0 then
-        Result := ierSuccess;
+      if ANewID <= 0 then
+        Result := ierDatabaseError;
     finally
       Order.Free;
     end;
@@ -528,11 +548,7 @@ function TRgInvoiceService.UpdateInvoice(AInvoiceID: longint;
   const AInvoice: TDtoInvoiceSave): TInvoiceEditResult;
 var
   Order: TOrmCustomerOrder;
-  Item: TItem;
-  i: integer;
 begin
-  Result := ierDatabaseError;
-
   if Trim(AInvoice.OrderNo) = '' then
   begin
     Result := ierMissingField;
@@ -547,26 +563,14 @@ begin
       Exit;
     end;
 
-    Order.OrderNo := AInvoice.OrderNo;
-    Order.SaleDate := TimeLogFromDateTime(AInvoice.SaleDate);
-    Order.ShipDate := TimeLogFromDateTime(AInvoice.ShipDate);
+    Result := InvoiceToOrder(AInvoice, Order);
+    if Result <> ierSuccess then
+      Exit;
 
-    // Rebuild TItemCollection from DTO items and recalculate total
-    Order.Items.Clear;
-    for i := 0 to Length(AInvoice.Items) - 1 do
-    begin
-      Item := TItem(Order.Items.Add);
-      Item.Position := i + 1;
-      Item.PartNo := AInvoice.Items[i].PartNo;
-      Item.Description := AInvoice.Items[i].Description;
-      Item.Quantity := AInvoice.Items[i].Quantity;
-      Item.ListPrice := AInvoice.Items[i].ListPrice;
-      Item.Discount := AInvoice.Items[i].Discount;
-    end;
-    Order.ItemsTotal := Order.CalculateTotal;
-
-    if Self.Server.Orm.Update(Order) then
-      Result := ierSuccess;
+    // do not overwrite a payment added in the meantime
+    if not Self.Server.Orm.Update(Order,
+        'OrderNo,SaleDate,ShipDate,Items,ItemsTotal') then
+      Result := ierDatabaseError;
   finally
     Order.Free;
   end;
@@ -608,6 +612,18 @@ end;
 {
 ******************************* TRgPaymentService ******************************
 }
+procedure TRgPaymentService.AfterConstruction;
+begin
+  inherited AfterConstruction;
+  FPaymentLock.Init;
+end;
+
+destructor TRgPaymentService.Destroy;
+begin
+  FPaymentLock.Done;
+  inherited Destroy;
+end;
+
 function TRgPaymentService.AddPayment(AInvoiceID: longint; AAmount: currency;
   ADate: TDateTime): TPaymentResult;
 var
@@ -622,21 +638,26 @@ begin
     Exit;
   end;
 
-  Order := TOrmCustomerOrder.Create(Self.Server.Orm, AInvoiceID);
+  FPaymentLock.Lock; // read + add + write should be atomic
   try
-    if Order.ID = 0 then
-    begin
-      Result := prInvoiceNotFound;
-      Exit;
+    Order := TOrmCustomerOrder.Create(Self.Server.Orm, AInvoiceID);
+    try
+      if Order.ID = 0 then
+      begin
+        Result := prInvoiceNotFound;
+        Exit;
+      end;
+
+      Order.AmountPaid := Order.AmountPaid + AAmount;
+      Order.PaymentDate := TimeLogFromDateTime(ADate);
+
+      if Self.Server.Orm.Update(Order, 'AmountPaid,PaymentDate') then
+        Result := prSuccess;
+    finally
+      Order.Free;
     end;
-
-    Order.AmountPaid := Order.AmountPaid + AAmount;
-    Order.PaymentDate := TimeLogFromDateTime(ADate);
-
-    if Self.Server.Orm.Update(Order, 'AmountPaid,PaymentDate') then
-      Result := prSuccess;
   finally
-    Order.Free;
+    FPaymentLock.UnLock;
   end;
 end;
 
@@ -685,8 +706,10 @@ begin
     'COALESCE(SUM(CASE WHEN COALESCE(AmountPaid, 0) < ItemsTotal ' +
       'THEN ItemsTotal - COALESCE(AmountPaid, 0) ELSE 0 END), 0), ' +
     'SUM(CASE WHEN COALESCE(AmountPaid, 0) < ItemsTotal AND ShipDate = % THEN 1 ELSE 0 END), ' +
-    'SUM(CASE WHEN COALESCE(AmountPaid, 0) < ItemsTotal AND ShipDate < % AND ShipDate > 0 THEN 1 ELSE 0 END) ' +
-    'FROM CustomerOrder', [Today, Today]);
+    'SUM(CASE WHEN COALESCE(AmountPaid, 0) < ItemsTotal AND ShipDate < % AND ShipDate > % THEN 1 ELSE 0 END) ' +
+    'FROM CustomerOrder',
+    // imported invoices without a due date contain TDateTime = 0
+    [Today, Today, TimeLogFromDateTime(0)]);
 
   Table := Self.Server.Orm.ExecuteList([TOrmCustomerOrder], SQL);
   if Table <> nil then
@@ -762,26 +785,34 @@ end;
 {
 ******************************* TRgReportService *******************************
 }
+// both days included, 0 = no limit; invoices without a date are never listed
+procedure PeriodToTimeLog(AFromDate, AToDate: TDateTime;
+  out AFrom, ATo: TTimeLog);
+begin
+  AFrom := 1;
+  if AFromDate > 0 then
+    AFrom := TimeLogFromDateTime(AFromDate);
+  ATo := High(Int64);
+  if AToDate > 0 then
+    ATo := TimeLogFromDateTime(AToDate + 1) - 1;
+end;
+
 function TRgReportService.GetOpenItemsReport(AFromDate, AToDate: TDateTime;
   AMinAmount: currency; out AItems: TDtoOpenItemDynArray): integer;
 var
   SQL: RawUtf8;
   Table: TOrmTable;
-  FromDate, ToDate: Int64;
-  MinAmountInt64: Int64;
+  FromDate, ToDate: TTimeLog;
   i: integer;
-  SaleDateValue: Int64;
+  SaleDateValue, ShipDateValue, NoDate: Int64;
 begin
   SetLength(AItems, 0);
 
-  FromDate := TimeLogFromDateTime(AFromDate);
-  ToDate := TimeLogFromDateTime(AToDate);
-  // Currency is stored as Int64 * 10000 in mORMot
-  MinAmountInt64 := Trunc(AMinAmount * 10000);
+  PeriodToTimeLog(AFromDate, AToDate, FromDate, ToDate);
 
   SQL := FormatUtf8(
     'SELECT o.ID, c.Company, o.OrderNo, o.SaleDate, o.ItemsTotal, ' +
-    '(o.ItemsTotal - COALESCE(o.AmountPaid, 0)) as OpenAmount ' +
+    '(o.ItemsTotal - COALESCE(o.AmountPaid, 0)) as OpenAmount, o.ShipDate ' +
     'FROM CustomerOrder o ' +
     'INNER JOIN Customer c ON o.Customer = c.ID ' +
     'WHERE COALESCE(o.AmountPaid, 0) < o.ItemsTotal ' +
@@ -789,7 +820,8 @@ begin
     'AND o.SaleDate <= % ' +
     'AND (o.ItemsTotal - COALESCE(o.AmountPaid, 0)) >= % ' +
     'ORDER BY o.SaleDate ASC',
-    [FromDate, ToDate, MinAmountInt64]);
+    [FromDate, ToDate, AMinAmount]);
+  NoDate := TimeLogFromDateTime(0); // imported invoices without a due date
 
   Table := Self.Server.Orm.ExecuteList([TOrmCustomerOrder, TOrmCustomer], SQL);
   if Table <> nil then
@@ -807,10 +839,12 @@ begin
         AItems[i - 1].SaleDate := 0;
       AItems[i - 1].ItemsTotal := Table.GetAsCurrency(i, 4);
       AItems[i - 1].OpenAmount := Table.GetAsCurrency(i, 5);
-      if SaleDateValue > 0 then
-        AItems[i - 1].DaysOverdue := Trunc(Date - AItems[i - 1].SaleDate)
-      else
-        AItems[i - 1].DaysOverdue := 0;
+      // days since the due date, 0 if there is none or not due yet
+      ShipDateValue := Table.GetAsInt64(i, 6);
+      AItems[i - 1].DaysOverdue := 0;
+      if ShipDateValue > NoDate then
+        AItems[i - 1].DaysOverdue :=
+          MaxPtrInt(0, Trunc(Date - TimeLogToDateTime(ShipDateValue)));
     end;
   finally
     Table.Free;
@@ -824,14 +858,13 @@ function TRgReportService.GetPaymentReceiptsReport(AFromDate, AToDate: TDateTime
 var
   SQL: RawUtf8;
   Table: TOrmTable;
-  FromDate, ToDate: Int64;
+  FromDate, ToDate: TTimeLog;
   i: integer;
   PaymentDateValue: Int64;
 begin
   SetLength(AItems, 0);
 
-  FromDate := TimeLogFromDateTime(AFromDate);
-  ToDate := TimeLogFromDateTime(AToDate);
+  PeriodToTimeLog(AFromDate, AToDate, FromDate, ToDate);
 
   // payments stored before PaymentDate existed are listed by invoice date
   SQL := FormatUtf8(
@@ -868,21 +901,17 @@ begin
   Result := Length(AItems);
 end;
 
-function TRgReportService.GetCustomerRevenueReport(AYear: integer;
+function TRgReportService.GetCustomerRevenueReport(AFromDate, AToDate: TDateTime;
   out AItems: TDtoCustomerRevenueDynArray): integer;
 var
   SQL: RawUtf8;
   Table: TOrmTable;
-  YearStart, YearEnd: Int64;
-  StartDate, EndDate: TDateTime;
+  FromDate, ToDate: TTimeLog;
   i: integer;
 begin
   SetLength(AItems, 0);
 
-  StartDate := EncodeDate(AYear, 1, 1);
-  EndDate := EncodeDate(AYear, 12, 31);
-  YearStart := TimeLogFromDateTime(StartDate);
-  YearEnd := TimeLogFromDateTime(EndDate);
+  PeriodToTimeLog(AFromDate, AToDate, FromDate, ToDate);
 
   SQL := FormatUtf8(
     'SELECT c.ID, c.Company, ' +
@@ -896,7 +925,7 @@ begin
     'GROUP BY c.ID, c.Company ' +
     'HAVING COUNT(o.ID) > 0 ' +
     'ORDER BY TotalRevenue DESC',
-    [YearStart, YearEnd]);
+    [FromDate, ToDate]);
 
   Table := Self.Server.Orm.ExecuteList([TOrmCustomer, TOrmCustomerOrder], SQL);
   if Table <> nil then
@@ -918,65 +947,53 @@ begin
   Result := Length(AItems);
 end;
 
-function TRgReportService.GetMonthlyOverviewReport(AYear: integer;
+function TRgReportService.GetMonthlyOverviewReport(AFromDate, AToDate: TDateTime;
   out AItems: TDtoMonthlyOverviewDynArray; out ATotals: TDtoMonthlyOverview): integer;
 const
-  MonthNames: array[1..12] of string = (
+  MonthNames: array[1..12] of RawUtf8 = (
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'
   );
+  MonthBits = 22; // a TTimeLog holds year and month above its lower 22 bits
 var
-  Orders: TOrmCustomerOrder;
-  i, MonthNum: integer;
-  YearStart, YearEnd: TTimeLog;
-  StartDate, EndDate: TDateTime;
-  SaleDateBits: TTimeLogBits;
+  Table: TOrmTable;
+  FromDate, ToDate: TTimeLog;
+  i: integer;
+  MonthStart: TTimeLogBits;
 begin
-  StartDate := EncodeDate(AYear, 1, 1);
-  EndDate := EncodeDate(AYear, 12, 31) + 0.99999;
-  YearStart := TimeLogFromDateTime(StartDate);
-  YearEnd := TimeLogFromDateTime(EndDate);
-
-  // Initialize 12 months
-  SetLength(AItems, 12);
-  for i := 1 to 12 do
-  begin
-    FillCharFast(AItems[i - 1], SizeOf(TDtoMonthlyOverview), 0);
-    AItems[i - 1].Month := i;
-    AItems[i - 1].MonthName := MonthNames[i];
-  end;
-
-  // Load all orders for the year and aggregate in Pascal
-  Orders := TOrmCustomerOrder.CreateAndFillPrepare(Self.Server.Orm,
-    'SaleDate >= ? AND SaleDate <= ?', [YearStart, YearEnd]);
-  try
-    while Orders.FillOne do
-    begin
-      SaleDateBits.Value := Orders.SaleDate;
-      MonthNum := SaleDateBits.Month;
-      if (MonthNum >= 1) and (MonthNum <= 12) then
-      begin
-        Inc(AItems[MonthNum - 1].InvoiceCount);
-        AItems[MonthNum - 1].Revenue := AItems[MonthNum - 1].Revenue + Orders.ItemsTotal;
-        AItems[MonthNum - 1].PaymentsReceived := AItems[MonthNum - 1].PaymentsReceived + Orders.AmountPaid;
-        AItems[MonthNum - 1].OpenAmount := AItems[MonthNum - 1].OpenAmount +
-          (Orders.ItemsTotal - Orders.AmountPaid);
-      end;
-    end;
-  finally
-    Orders.Free;
-  end;
-
-  // Calculate totals
+  SetLength(AItems, 0);
+  Finalize(ATotals);
   FillCharFast(ATotals, SizeOf(ATotals), 0);
   ATotals.MonthName := 'Total';
-  for i := 0 to 11 do
-  begin
-    ATotals.InvoiceCount := ATotals.InvoiceCount + AItems[i].InvoiceCount;
-    ATotals.Revenue := ATotals.Revenue + AItems[i].Revenue;
-    ATotals.PaymentsReceived := ATotals.PaymentsReceived + AItems[i].PaymentsReceived;
-    ATotals.OpenAmount := ATotals.OpenAmount + AItems[i].OpenAmount;
+
+  PeriodToTimeLog(AFromDate, AToDate, FromDate, ToDate);
+  Table := Self.Server.Orm.ExecuteList([TOrmCustomerOrder], FormatUtf8(
+    'SELECT SaleDate >> % as SaleMonth, COUNT(*), SUM(ItemsTotal), ' +
+    'SUM(COALESCE(AmountPaid, 0)) ' +
+    'FROM CustomerOrder WHERE SaleDate >= % AND SaleDate <= % ' +
+    'GROUP BY SaleMonth ORDER BY SaleMonth',
+    [MonthBits, FromDate, ToDate]));
+  if Table <> nil then
+  try
+    SetLength(AItems, Table.RowCount);
+    for i := 1 to Table.RowCount do
+      with AItems[i - 1] do
+      begin
+        MonthStart.Value := Table.GetAsInt64(i, 0) shl MonthBits;
+        Month := MonthStart.Month;
+        FormatUtf8('% %', [MonthNames[Month], MonthStart.Year], MonthName);
+        InvoiceCount := Table.GetAsInteger(i, 1);
+        Revenue := Table.GetAsCurrency(i, 2);
+        PaymentsReceived := Table.GetAsCurrency(i, 3);
+        OpenAmount := Revenue - PaymentsReceived;
+        Inc(ATotals.InvoiceCount, InvoiceCount);
+        ATotals.Revenue := ATotals.Revenue + Revenue;
+        ATotals.PaymentsReceived := ATotals.PaymentsReceived + PaymentsReceived;
+      end;
+  finally
+    Table.Free;
   end;
+  ATotals.OpenAmount := ATotals.Revenue - ATotals.PaymentsReceived;
 
   Result := Length(AItems);
 end;

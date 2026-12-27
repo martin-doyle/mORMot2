@@ -46,7 +46,8 @@ type
   TInvoiceStatus = (isPaid, isOpen, isOverdue);
 
   TCustomerEditResult = (cerSuccess, cerNotFound, cerMissingField, cerHasReferences, cerDatabaseError);
-  TInvoiceEditResult = (ierSuccess, ierNotFound, ierMissingField, ierDatabaseError);
+  TInvoiceEditResult = (ierSuccess, ierNotFound, ierMissingField, ierDatabaseError,
+    ierInvalidDiscount);
   TPaymentResult = (prSuccess, prInvoiceNotFound, prInvalidAmount, prDatabaseError);
 
   PDtoInvoiceItem = ^TDtoInvoiceItem;

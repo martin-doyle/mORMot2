@@ -9,7 +9,7 @@
   Module : rgReportOpenItems.pas
 
   Last modified
-    Date : 09.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -45,27 +45,17 @@ type
   { TOpenItemsReportForm }
 
   TOpenItemsReportForm = class(TReportBaseForm)
-    LabelFromDate: TLabel;
-    EditFromDate: TEdit;
-    LabelToDate: TLabel;
-    EditToDate: TEdit;
     LabelMinAmount: TLabel;
     EditMinAmount: TEdit;
-    RefreshButton: TButton;
-    procedure RefreshButtonClick(Sender: TObject);
   private
-    FFromDate: TDateTime;
-    FToDate: TDateTime;
     FMinAmount: currency;
-    function ValidateFilters: Boolean;
   protected
     procedure ConfigureColumns; override;
     procedure LoadData; override;
     function GetReportTitle: string; override;
-    procedure SetupBaseLayout; override;
-  public
-    constructor Create(AOwner: TComponent); override;
-    destructor Destroy; override;
+    procedure PlaceFilters; override;
+    function FilterText: string; override;
+    function ReadFilters(AShowError: Boolean): Boolean; override;
   end;
 
 var
@@ -80,138 +70,53 @@ uses
   mormot.core.text,
   mormot.core.unicode,
   mdDates,
-  mdNumbers;
+  mdNumbers,
+  mdLayout,
+  rgConst;
 
 type
-  TMDListColumn = mdGrids.TMDListColumn;
   TMDListItem = mdGrids.TMDListItem;
 
 {$R *.dfm}
 
 { TOpenItemsReportForm }
 
-constructor TOpenItemsReportForm.Create(AOwner: TComponent);
-begin
-  inherited Create(AOwner);
-
-  // Default filter values: last 90 days
-  FToDate := Date;
-  FFromDate := Date - 90;
-  FMinAmount := 0;
-
-  EditFromDate.Text := AppDateToStr(FFromDate);
-  EditToDate.Text := AppDateToStr(FToDate);
-  EditMinAmount.Text := '0';
-end;
-
-destructor TOpenItemsReportForm.Destroy;
-begin
-  inherited Destroy;
-end;
-
 function TOpenItemsReportForm.GetReportTitle: string;
 begin
   Result := 'Open Items Report';
 end;
 
-procedure TOpenItemsReportForm.SetupBaseLayout;
-var
-  BaseHeight: Integer;
+procedure TOpenItemsReportForm.PlaceFilters;
 begin
-  inherited SetupBaseLayout;
+  inherited PlaceFilters;
+  EditMinAmount.Width := LayoutEditWidth(Self, [SampleMoney]);
+  PlaceFilterRow([PeriodCombo, LabelFromDate, EditFromDate, LabelToDate,
+    EditToDate, LabelMinAmount, EditMinAmount]);
+end;
 
-  BaseHeight := Canvas.TextHeight('Ag');
-  if BaseHeight < 16 then
-    BaseHeight := 16;
-
-  // Adjust filter panel height
-  FilterPanel.Height := Round(4 * BaseHeight);
-
-  // Position filter controls
-  LabelFromDate.Top := Round(1.2 * BaseHeight);
-  EditFromDate.Top := LabelFromDate.Top - 2;
-  LabelToDate.Top := LabelFromDate.Top;
-  EditToDate.Top := EditFromDate.Top;
-  LabelMinAmount.Top := LabelFromDate.Top;
-  EditMinAmount.Top := EditFromDate.Top;
-  RefreshButton.Top := EditFromDate.Top - 2;
-
-  // Set form size
-  Width := 850;
-  Height := 550;
+function TOpenItemsReportForm.FilterText: string;
+begin
+  Result := inherited FilterText + #10 + EditMinAmount.Text;
 end;
 
 procedure TOpenItemsReportForm.ConfigureColumns;
-var
-  Col: TMDListColumn;
 begin
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Company';
-  Col.Width := 200;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Invoice No';
-  Col.Width := 100;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Sale Date';
-  Col.Width := 100;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Total';
-  Col.Width := 100;
-  Col.Alignment := taRightJustify;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Open Amount';
-  Col.Width := 110;
-  Col.Alignment := taRightJustify;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Days';
-  Col.Width := 60;
-  Col.Alignment := taRightJustify;
+  FResultGrid.AddColumn('Company', SampleCompany, taLeftJustify, True);
+  FResultGrid.AddColumn('Invoice No', SampleOrderNo);
+  FResultGrid.AddColumn('Sale Date', SampleDate);
+  FResultGrid.AddColumn('Total', SampleMoney, taRightJustify);
+  FResultGrid.AddColumn('Open Amount', SampleMoney, taRightJustify);
+  FResultGrid.AddColumn('Days', '99,999', taRightJustify);
 end;
 
-function TOpenItemsReportForm.ValidateFilters: Boolean;
-var
-  TempDate: TDateTime;
-  TempAmount: currency;
+function TOpenItemsReportForm.ReadFilters(AShowError: Boolean): Boolean;
 begin
-  Result := False;
-
-  if not AppTryStrToDate(EditFromDate.Text, TempDate) then
+  Result := inherited ReadFilters(AShowError);
+  if Result and not TryStrToMoney(EditMinAmount.Text, FMinAmount) then
   begin
-    ShowMessage(Format('Please enter a valid From Date (%s).', [AppDateFormatHint]));
-    EditFromDate.SetFocus;
-    Exit;
+    Result := False;
+    FilterError(AShowError, EditMinAmount, 'Please enter a valid minimum amount.');
   end;
-  FFromDate := TempDate;
-
-  if not AppTryStrToDate(EditToDate.Text, TempDate) then
-  begin
-    ShowMessage(Format('Please enter a valid To Date (%s).', [AppDateFormatHint]));
-    EditToDate.SetFocus;
-    Exit;
-  end;
-  FToDate := TempDate;
-
-  if FFromDate > FToDate then
-  begin
-    ShowMessage('From Date must be before or equal to To Date.');
-    EditFromDate.SetFocus;
-    Exit;
-  end;
-
-  if not TryStrToCurr(EditMinAmount.Text, TempAmount) then
-  begin
-    ShowMessage('Please enter a valid minimum amount.');
-    EditMinAmount.SetFocus;
-    Exit;
-  end;
-  FMinAmount := TempAmount;
-
-  Result := True;
 end;
 
 procedure TOpenItemsReportForm.LoadData;
@@ -220,9 +125,6 @@ var
   i: integer;
   ListItem: TMDListItem;
 begin
-  if not ValidateFilters then
-    Exit;
-
   RgServices.ReportService.GetOpenItemsReport(FFromDate, FToDate, FMinAmount, Items);
 
   for i := 0 to High(Items) do
@@ -230,20 +132,12 @@ begin
     ListItem := FResultGrid.Items.Add;
     ListItem.Caption := Utf8ToString(Items[i].Company);
     ListItem.SubItems.Add(Utf8ToString(Items[i].OrderNo));
-    if Items[i].SaleDate > 0 then
-      ListItem.SubItems.Add(AppDateToStr(Items[i].SaleDate))
-    else
-      ListItem.SubItems.Add('');
+    ListItem.SubItems.Add(AppDateToStr(Items[i].SaleDate));
     ListItem.SubItems.Add(FormatCurr(FMT_CURR_DISPLAY, Items[i].ItemsTotal));
     ListItem.SubItems.Add(FormatCurr(FMT_CURR_DISPLAY, Items[i].OpenAmount));
     ListItem.SubItems.Add(IntToThousandString(Items[i].DaysOverdue));
     ListItem.Data := Pointer(PtrInt(Items[i].OrderID));
   end;
-end;
-
-procedure TOpenItemsReportForm.RefreshButtonClick(Sender: TObject);
-begin
-  RefreshReport;
 end;
 
 end.

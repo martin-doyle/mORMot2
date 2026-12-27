@@ -9,7 +9,7 @@
   Module : rgInvoiceList.pas
 
   Last modified
-    Date : 09.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -38,7 +38,7 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, Graphics, Dialogs,
-  StdCtrls, ExtCtrls, Menus, MdForms, mdGrids, rgClient, rgDtoTypes;
+  StdCtrls, ExtCtrls, Menus, MdForms, mdLayout, mdGrids, rgClient, rgDtoTypes;
 
 type
   TPaymentCompletedEvent = procedure(Sender: TObject) of object;
@@ -65,15 +65,14 @@ type
     procedure PayButtonClick(Sender: TObject);
   private
     FCurrentCustomerID: longint;
-    FBaseHeight: Integer;
     FOnPaymentCompleted: TPaymentCompletedEvent;
     FInvoiceListGrid: TMDListGrid;
     procedure LoadInvoices;
+    { ReloadAndSelect: selects this invoice, else the first one }
+    procedure ReloadAndSelect(AInvoiceID: longint);
     procedure SetListGridColumns;
     procedure UpdateButtons;
-    procedure UpdateColumnWidths;
     procedure SetupLayout;
-    function GetBaseHeight: Integer;
     function GetSelectedInvoiceID: longint;
     function GetSelectedInvoice: TDtoOrder;
     function StatusToIndicator(AStatus: TInvoiceStatus): string;
@@ -83,6 +82,7 @@ type
     procedure InvoiceListGridDblClick(Sender: TObject);
   public
     function GetFormMenu: TMainMenu; override;
+    procedure GetContentSize(ARows: Integer; out AWidth, AHeight: Integer); override;
     procedure LoadForCustomer(ACustomerID: longint);
     procedure RefreshList;
     procedure ClearList;
@@ -96,10 +96,13 @@ var
 implementation
 
 uses
+  Math,
   mormot.core.base,
   mormot.core.text,
   mormot.core.unicode,
   mdDates,
+  mdNumbers,
+  rgConst,
   rgPaymentEntry,
   rgInvoiceEdit;
 
@@ -116,7 +119,6 @@ const
 procedure TInvoiceListForm.FormCreate(Sender: TObject);
 begin
   FCurrentCustomerID := 0;
-  FBaseHeight := GetBaseHeight;
 
   // Create TMDListGrid (replaces TListView for consistency)
   FInvoiceListGrid := TMDListGrid.Create(Self);
@@ -126,7 +128,6 @@ begin
   FInvoiceListGrid.OnDblClick := InvoiceListGridDblClick;
 
   SetListGridColumns;
-  SetupLayout;
 end;
 
 procedure TInvoiceListForm.FormDestroy(Sender: TObject);
@@ -136,120 +137,58 @@ end;
 
 procedure TInvoiceListForm.FormShow(Sender: TObject);
 begin
+  SetupLayout;
   UpdateButtons;
 end;
 
 procedure TInvoiceListForm.FormResize(Sender: TObject);
 begin
-  UpdateColumnWidths;
-end;
-
-function TInvoiceListForm.GetBaseHeight: Integer;
-begin
-  Result := Canvas.TextHeight('Ag');
-  if Result < 16 then
-    Result := 16;
+  if FInvoiceListGrid <> nil then
+    FInvoiceListGrid.FitColumns;
 end;
 
 procedure TInvoiceListForm.SetupLayout;
 var
   Margin: Integer;
-  ButtonSpacing: Integer;
-  LegendSpacing: Integer;
 begin
-  Margin := FBaseHeight div 2;
-  ButtonSpacing := FBaseHeight div 2;
-  LegendSpacing := FBaseHeight;
+  InitLayout(Canvas.TextHeight('Ag'), NewButton.Height, 0, 0);
+  Margin := LabelHeight div 2;
 
-  // Position toolbar buttons
+  // Toolbar buttons
+  Layout.FitButtons([NewButton, EditButton, DeleteButton, PayButton]);
+  ToolbarPanel.Height := NewButton.Height + 2 * Margin;
   NewButton.Left := Margin;
-  NewButton.Top := (ToolbarPanel.Height - NewButton.Height) div 2;
+  NewButton.Top := Margin;
+  Layout.PlaceRow(NewButton, [EditButton, DeleteButton],
+    LayoutSpacingFixed(Margin));
+  Layout.Place(DeleteButton, PayButton, ldRight, LayoutSpacingFixed(2 * Margin));
 
-  EditButton.Left := NewButton.Left + NewButton.Width + ButtonSpacing;
-  EditButton.Top := NewButton.Top;
-
-  DeleteButton.Left := EditButton.Left + EditButton.Width + ButtonSpacing;
-  DeleteButton.Top := NewButton.Top;
-
-  PayButton.Left := DeleteButton.Left + DeleteButton.Width + ButtonSpacing * 2;
-  PayButton.Top := NewButton.Top;
-
-  // Position legend labels
+  // Legend labels
+  LegendPanel.Height := LabelHeight + 2 * Margin;
   LegendPaid.Left := Margin;
-  LegendPaid.Top := (LegendPanel.Height - LegendPaid.Height) div 2;
+  LegendPaid.Top := Margin;
+  Layout.PlaceRow(LegendPaid, [LegendOpen, LegendOverdue],
+    LayoutSpacingFixed(LabelHeight));
+end;
 
-  LegendOpen.Left := LegendPaid.Left + LegendPaid.Width + LegendSpacing;
-  LegendOpen.Top := LegendPaid.Top;
-
-  LegendOverdue.Left := LegendOpen.Left + LegendOpen.Width + LegendSpacing;
-  LegendOverdue.Top := LegendPaid.Top;
+procedure TInvoiceListForm.GetContentSize(ARows: Integer;
+  out AWidth, AHeight: Integer);
+begin
+  AWidth := Max(FInvoiceListGrid.FitWidth,
+    PayButton.Left + PayButton.Width + LabelHeight div 2);
+  AHeight := ToolbarPanel.Height + FInvoiceListGrid.RowsHeight(ARows) +
+    LegendPanel.Height;
 end;
 
 procedure TInvoiceListForm.SetListGridColumns;
-var
-  Col: TMDListColumn;
 begin
   FInvoiceListGrid.RowSelect := True;
-
-  // Column 0: Invoice No.
-  Col := FInvoiceListGrid.Columns.Add;
-  Col.Caption := 'No.';
-  Col.Width := Round(5 * FBaseHeight);
-
-  // Column 1: Date
-  Col := FInvoiceListGrid.Columns.Add;
-  Col.Caption := 'Date';
-  Col.Width := Round(6 * FBaseHeight);
-
-  // Column 2: Amount
-  Col := FInvoiceListGrid.Columns.Add;
-  Col.Caption := 'Amount';
-  Col.Width := Round(6 * FBaseHeight);
-  Col.Alignment := taRightJustify;
-
-  // Column 3: Paid
-  Col := FInvoiceListGrid.Columns.Add;
-  Col.Caption := 'Paid';
-  Col.Width := Round(6 * FBaseHeight);
-  Col.Alignment := taRightJustify;
-
-  // Column 4: Open
-  Col := FInvoiceListGrid.Columns.Add;
-  Col.Caption := 'Open';
-  Col.Width := Round(6 * FBaseHeight);
-  Col.Alignment := taRightJustify;
-
-  // Column 5: Status
-  Col := FInvoiceListGrid.Columns.Add;
-  Col.Caption := '';
-  Col.Width := Round(2 * FBaseHeight);
-  Col.Alignment := taCenter;
-end;
-
-procedure TInvoiceListForm.UpdateColumnWidths;
-var
-  AvailableWidth: Integer;
-  NoWidth, DateWidth, AmountWidth, PaidWidth, OpenWidth, StatusWidth: Integer;
-begin
-  if FInvoiceListGrid = nil then Exit;
-  if FInvoiceListGrid.Columns.Count < 6 then Exit;
-
-  StatusWidth := Round(2 * FBaseHeight);
-  AvailableWidth := FInvoiceListGrid.Width - StatusWidth - 24;
-
-  // Distribute remaining width proportionally
-  NoWidth := (AvailableWidth * 15) div 100;
-  DateWidth := (AvailableWidth * 17) div 100;
-  AmountWidth := (AvailableWidth * 23) div 100;
-  PaidWidth := (AvailableWidth * 23) div 100;
-  OpenWidth := AvailableWidth - NoWidth - DateWidth - AmountWidth - PaidWidth;
-
-  FInvoiceListGrid.Columns[0].Width := NoWidth;
-  FInvoiceListGrid.Columns[1].Width := DateWidth;
-  FInvoiceListGrid.Columns[2].Width := AmountWidth;
-  FInvoiceListGrid.Columns[3].Width := PaidWidth;
-  FInvoiceListGrid.Columns[4].Width := OpenWidth;
-  FInvoiceListGrid.Columns[5].Width := StatusWidth;
+  FInvoiceListGrid.AddColumn('No.', SampleOrderNo, taLeftJustify, True);
+  FInvoiceListGrid.AddColumn('Date', SampleDate, taLeftJustify, True);
+  FInvoiceListGrid.AddColumn('Amount', SampleMoney, taRightJustify, True);
+  FInvoiceListGrid.AddColumn('Paid', SampleMoney, taRightJustify, True);
+  FInvoiceListGrid.AddColumn('Open', SampleMoney, taRightJustify, True);
+  FInvoiceListGrid.AddColumn('', STATUS_PAID, taCenter);
 end;
 
 function TInvoiceListForm.StatusToIndicator(AStatus: TInvoiceStatus): string;
@@ -374,7 +313,7 @@ begin
     try
       if EditForm.ShowNewInvoice(FCurrentCustomerID) then
       begin
-        RefreshList;
+        ReloadAndSelect(EditForm.InvoiceID);
         if Assigned(FOnPaymentCompleted) then
           FOnPaymentCompleted(Self);
       end;
@@ -466,13 +405,19 @@ end;
 procedure TInvoiceListForm.LoadForCustomer(ACustomerID: longint);
 begin
   FCurrentCustomerID := ACustomerID;
-  LoadInvoices;
-  UpdateButtons;
+  RefreshList;
 end;
 
 procedure TInvoiceListForm.RefreshList;
 begin
+  ReloadAndSelect(GetSelectedInvoiceID);
+end;
+
+procedure TInvoiceListForm.ReloadAndSelect(AInvoiceID: longint);
+begin
   LoadInvoices;
+  if not FInvoiceListGrid.SelectByData(Pointer(PtrInt(AInvoiceID))) then
+    FInvoiceListGrid.ItemIndex := 0;
   UpdateButtons;
 end;
 

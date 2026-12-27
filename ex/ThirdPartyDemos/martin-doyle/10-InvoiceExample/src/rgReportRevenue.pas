@@ -9,7 +9,7 @@
   Module : rgReportRevenue.pas
 
   Last modified
-    Date : 09.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -45,21 +45,10 @@ type
   { TCustomerRevenueReportForm }
 
   TCustomerRevenueReportForm = class(TReportBaseForm)
-    LabelYear: TLabel;
-    ComboYear: TComboBox;
-    RefreshButton: TButton;
-    procedure RefreshButtonClick(Sender: TObject);
-  private
-    FSelectedYear: integer;
-    procedure PopulateYearCombo;
   protected
     procedure ConfigureColumns; override;
     procedure LoadData; override;
     function GetReportTitle: string; override;
-    procedure SetupBaseLayout; override;
-  public
-    constructor Create(AOwner: TComponent); override;
-    destructor Destroy; override;
   end;
 
 var
@@ -68,106 +57,33 @@ var
 implementation
 
 uses
-  mdGrids, DateUtils,
+  mdGrids,
   mormot.core.base,
   mormot.core.datetime,
   mormot.core.text,
   mormot.core.unicode,
-  mdNumbers;
+  mdNumbers,
+  rgConst;
 
 type
-  TMDListColumn = mdGrids.TMDListColumn;
   TMDListItem = mdGrids.TMDListItem;
 
 {$R *.dfm}
 
 { TCustomerRevenueReportForm }
 
-constructor TCustomerRevenueReportForm.Create(AOwner: TComponent);
-begin
-  inherited Create(AOwner);
-
-  PopulateYearCombo;
-
-  // Select current year by default
-  FSelectedYear := YearOf(Date);
-  ComboYear.ItemIndex := ComboYear.Items.IndexOf(IntToStr(FSelectedYear));
-  if ComboYear.ItemIndex < 0 then
-    ComboYear.ItemIndex := 0;
-end;
-
-destructor TCustomerRevenueReportForm.Destroy;
-begin
-  inherited Destroy;
-end;
-
-procedure TCustomerRevenueReportForm.PopulateYearCombo;
-var
-  CurrentYear, i: integer;
-begin
-  ComboYear.Items.Clear;
-  CurrentYear := YearOf(Date);
-
-  // Fixed years: last 5 years (Option B)
-  for i := CurrentYear downto CurrentYear - 4 do
-    ComboYear.Items.Add(IntToStr(i));
-end;
-
 function TCustomerRevenueReportForm.GetReportTitle: string;
 begin
   Result := 'Customer Revenue Report';
 end;
 
-procedure TCustomerRevenueReportForm.SetupBaseLayout;
-var
-  BaseHeight: Integer;
-begin
-  inherited SetupBaseLayout;
-
-  BaseHeight := Canvas.TextHeight('Ag');
-  if BaseHeight < 16 then
-    BaseHeight := 16;
-
-  // Adjust filter panel height
-  FilterPanel.Height := Round(4 * BaseHeight);
-
-  // Position filter controls
-  LabelYear.Top := Round(1.2 * BaseHeight);
-  ComboYear.Top := LabelYear.Top - 2;
-  RefreshButton.Top := ComboYear.Top - 2;
-
-  // Set form size
-  Width := 750;
-  Height := 500;
-end;
-
 procedure TCustomerRevenueReportForm.ConfigureColumns;
-var
-  Col: TMDListColumn;
 begin
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Customer';
-  Col.Width := 250;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Invoices';
-  Col.Width := 80;
-  Col.Alignment := taRightJustify;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Total Revenue';
-  Col.Width := 120;
-  Col.Alignment := taRightJustify;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Total Paid';
-  Col.Width := 120;
-  Col.Alignment := taRightJustify;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Total Open';
-  Col.Width := 120;
-  Col.Alignment := taRightJustify;
+  FResultGrid.AddColumn('Customer', SampleCompany, taLeftJustify, True);
+  FResultGrid.AddColumn('Invoices', '9999', taRightJustify);
+  FResultGrid.AddColumn('Total Revenue', SampleMoney, taRightJustify);
+  FResultGrid.AddColumn('Total Paid', SampleMoney, taRightJustify);
+  FResultGrid.AddColumn('Total Open', SampleMoney, taRightJustify);
 end;
 
 procedure TCustomerRevenueReportForm.LoadData;
@@ -175,27 +91,8 @@ var
   Items: TDtoCustomerRevenueDynArray;
   i: integer;
   ListItem: TMDListItem;
-  YearText: string;
-  TempYear: integer;
 begin
-  YearText := Trim(ComboYear.Text);
-  if YearText = '' then
-  begin
-    ShowMessage('Please enter or select a year.');
-    ComboYear.SetFocus;
-    Exit;
-  end;
-
-  TempYear := StrToIntDef(YearText, 0);
-  if (TempYear < 1900) or (TempYear > 2100) then
-  begin
-    ShowMessage('Please enter a valid year (1900-2100).');
-    ComboYear.SetFocus;
-    Exit;
-  end;
-
-  FSelectedYear := TempYear;
-  RgServices.ReportService.GetCustomerRevenueReport(FSelectedYear, Items);
+  RgServices.ReportService.GetCustomerRevenueReport(FFromDate, FToDate, Items);
 
   for i := 0 to High(Items) do
   begin
@@ -207,11 +104,6 @@ begin
     ListItem.SubItems.Add(FormatCurr(FMT_CURR_DISPLAY, Items[i].TotalOpen));
     ListItem.Data := Pointer(PtrInt(Items[i].CustomerID));
   end;
-end;
-
-procedure TCustomerRevenueReportForm.RefreshButtonClick(Sender: TObject);
-begin
-  RefreshReport;
 end;
 
 end.

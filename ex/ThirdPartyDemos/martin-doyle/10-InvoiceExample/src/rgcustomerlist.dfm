@@ -56,4 +56,11 @@ object CustomerListForm: TCustomerListForm
       OnChange = SearchEditChange
     end
   end
+  object SearchTimer: TTimer
+    Enabled = False
+    Interval = 300
+    OnTimer = SearchTimerTimer
+    Left = 280
+    Top = 100
+  end
 end

@@ -9,7 +9,7 @@
   Module : rgMain.pas
 
   Last modified
-    Date : 09.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -40,7 +40,7 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, Graphics, Dialogs, ActnList, Menus,
-  StdActns, ExtCtrls, StdCtrls, MdForms, rgClient, rgDtoTypes,
+  StdActns, ExtCtrls, StdCtrls, MdForms, mdLayout, rgClient, rgDtoTypes,
   rgCustomerList, rgInvoiceList, ImgList;
 
 type
@@ -124,6 +124,11 @@ type
     FCurrentCustomerID: longint;
     procedure ShowCustomerList;
     procedure ShowInvoiceList;
+    procedure SetupLayout;
+    procedure PlaceQuickInfo;
+    { FitToLists: the customers as wide as their columns, the window at least
+      as large as both lists need }
+    procedure FitToLists;
     procedure UpdateStatusBar(const AText: string);
     procedure UpdateQuickInfo;
     procedure UpdateCustomerSummary;
@@ -139,6 +144,7 @@ var
 implementation
 
 uses
+  Math,
   mormot.core.base,
   mormot.core.text,
   mormot.core.unicode,
@@ -183,6 +189,10 @@ begin
   HelpMenu.Add(HelpAboutMenuItem);
   {$ENDIF DARWIN}
 
+  // size after the user leaves the maximized state
+  Width := Min(Width, LayoutMaxClientWidth);
+  Height := Min(Height, LayoutMaxClientHeight(Self));
+
   // Initialize forms
   FCustomerListForm := nil;
   FInvoiceListForm := nil;
@@ -199,10 +209,72 @@ end;
 
 procedure TMainForm.FormShow(Sender: TObject);
 begin
+  SetupLayout;
   UpdateQuickInfo;
+  ShowInvoiceList; // before the customers: the first one is selected at once
   ShowCustomerList;
-  ShowInvoiceList;
+  FitToLists;
   UpdateStatusBar('');
+end;
+
+procedure TMainForm.SetupLayout;
+var
+  LabelH, Margin: Integer;
+begin
+  LabelH := Canvas.TextHeight('Ag');
+  Margin := LabelH div 2;
+  TopPanel.Height := LabelH + 4 * Margin;
+  StatusPanel.Height := LabelH + Margin;
+  StatusLabel.Left := Margin;
+  StatusLabel.Top := Margin div 2;
+  CustomerSummaryName.Font.Height := -Round(1.1 * LabelH);
+  CustomerSummaryName.Left := Margin;
+  CustomerSummaryName.Top := Margin;
+  CustomerSummaryStats.Left := Margin;
+  CustomerSummaryStats.Top := Margin + Round(1.7 * LabelH);
+  CustomerSummaryPanel.Height := CustomerSummaryStats.Top + LabelH + Margin;
+end;
+
+procedure TMainForm.PlaceQuickInfo;
+var
+  LabelH, X: Integer;
+
+  procedure Place(ALabel: TLabel);
+  var
+    W: Integer;
+  begin
+    Canvas.Font := ALabel.Font;
+    W := Canvas.TextWidth(ALabel.Caption);
+    ALabel.AutoSize := False;
+    ALabel.SetBounds(X, (TopPanel.Height - LabelH) div 2, W, LabelH);
+    Inc(X, W + LabelH);
+  end;
+
+begin
+  Canvas.Font := Font;
+  LabelH := Canvas.TextHeight('Ag');
+  X := LabelH div 2;
+  Place(QuickInfoCustomerCount);
+  Place(QuickInfoSeparator1);
+  Place(QuickInfoOpenItems);
+  Place(QuickInfoSeparator2);
+  Place(QuickInfoDueToday);
+  Place(QuickInfoSeparator3);
+  Place(QuickInfoOverdue);
+end;
+
+procedure TMainForm.FitToLists;
+var
+  LeftW, LeftH, RightW, RightH: Integer;
+begin
+  FCustomerListForm.GetContentSize(MinListRows, LeftW, LeftH);
+  FInvoiceListForm.GetContentSize(MinListRows, RightW, RightH);
+  LeftPanel.Width := LeftW;
+  Constraints.MinWidth := Min(LayoutMaxClientWidth,
+    Width - ClientWidth + LeftW + LeftSplitter.Width + RightW);
+  Constraints.MinHeight := Min(LayoutMaxClientHeight(Self),
+    Height - ClientHeight + TopPanel.Height + StatusPanel.Height +
+    Max(LeftH, CustomerSummaryPanel.Height + RightH));
 end;
 
 procedure TMainForm.ShowCustomerList;
@@ -246,6 +318,8 @@ begin
     QuickInfoOverdue.Font.Color := clRed
   else
     QuickInfoOverdue.Font.Color := clDefault;
+
+  PlaceQuickInfo;
 end;
 
 procedure TMainForm.HandleCustomerSelected(Sender: TObject; CustomerID: longint);

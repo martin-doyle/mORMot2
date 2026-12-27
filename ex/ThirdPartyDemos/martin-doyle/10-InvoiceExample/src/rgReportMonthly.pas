@@ -9,7 +9,7 @@
   Module : rgReportMonthly.pas
 
   Last modified
-    Date : 09.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -45,21 +45,10 @@ type
   { TMonthlyOverviewReportForm }
 
   TMonthlyOverviewReportForm = class(TReportBaseForm)
-    LabelYear: TLabel;
-    ComboYear: TComboBox;
-    RefreshButton: TButton;
-    procedure RefreshButtonClick(Sender: TObject);
-  private
-    FSelectedYear: integer;
-    procedure PopulateYearCombo;
   protected
     procedure ConfigureColumns; override;
     procedure LoadData; override;
     function GetReportTitle: string; override;
-    procedure SetupBaseLayout; override;
-  public
-    constructor Create(AOwner: TComponent); override;
-    destructor Destroy; override;
   end;
 
 var
@@ -68,7 +57,7 @@ var
 implementation
 
 uses
-  mdGrids, DateUtils,
+  mdGrids,
   mormot.core.base,
   mormot.core.datetime,
   mormot.core.text,
@@ -76,98 +65,24 @@ uses
   mdNumbers;
 
 type
-  TMDListColumn = mdGrids.TMDListColumn;
   TMDListItem = mdGrids.TMDListItem;
 
 {$R *.dfm}
 
 { TMonthlyOverviewReportForm }
 
-constructor TMonthlyOverviewReportForm.Create(AOwner: TComponent);
-begin
-  inherited Create(AOwner);
-
-  PopulateYearCombo;
-
-  // Select current year by default
-  FSelectedYear := YearOf(Date);
-  ComboYear.ItemIndex := ComboYear.Items.IndexOf(IntToStr(FSelectedYear));
-  if ComboYear.ItemIndex < 0 then
-    ComboYear.ItemIndex := 0;
-end;
-
-destructor TMonthlyOverviewReportForm.Destroy;
-begin
-  inherited Destroy;
-end;
-
-procedure TMonthlyOverviewReportForm.PopulateYearCombo;
-var
-  CurrentYear, i: integer;
-begin
-  ComboYear.Items.Clear;
-  CurrentYear := YearOf(Date);
-
-  // Last 5 years as suggestions, but editable
-  for i := CurrentYear downto CurrentYear - 4 do
-    ComboYear.Items.Add(IntToStr(i));
-end;
-
 function TMonthlyOverviewReportForm.GetReportTitle: string;
 begin
   Result := 'Monthly Overview Report';
 end;
 
-procedure TMonthlyOverviewReportForm.SetupBaseLayout;
-var
-  BaseHeight: Integer;
-begin
-  inherited SetupBaseLayout;
-
-  BaseHeight := Canvas.TextHeight('Ag');
-  if BaseHeight < 16 then
-    BaseHeight := 16;
-
-  // Adjust filter panel height
-  FilterPanel.Height := Round(4 * BaseHeight);
-
-  // Position filter controls
-  LabelYear.Top := Round(1.2 * BaseHeight);
-  ComboYear.Top := LabelYear.Top - 2;
-  RefreshButton.Top := ComboYear.Top - 2;
-
-  // Set form size
-  Width := 750;
-  Height := 500;
-end;
-
 procedure TMonthlyOverviewReportForm.ConfigureColumns;
-var
-  Col: TMDListColumn;
 begin
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Month';
-  Col.Width := 120;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Invoices';
-  Col.Width := 80;
-  Col.Alignment := taRightJustify;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Revenue';
-  Col.Width := 130;
-  Col.Alignment := taRightJustify;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Payments';
-  Col.Width := 130;
-  Col.Alignment := taRightJustify;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Open';
-  Col.Width := 130;
-  Col.Alignment := taRightJustify;
+  FResultGrid.AddColumn('Month', '--- September ---', taLeftJustify, True);
+  FResultGrid.AddColumn('Invoices', '9999', taRightJustify);
+  FResultGrid.AddColumn('Revenue', SampleMoney, taRightJustify);
+  FResultGrid.AddColumn('Payments', SampleMoney, taRightJustify);
+  FResultGrid.AddColumn('Open', SampleMoney, taRightJustify);
 end;
 
 procedure TMonthlyOverviewReportForm.LoadData;
@@ -176,27 +91,8 @@ var
   Totals: TDtoMonthlyOverview;
   i: integer;
   ListItem: TMDListItem;
-  YearText: string;
-  TempYear: integer;
 begin
-  YearText := Trim(ComboYear.Text);
-  if YearText = '' then
-  begin
-    ShowMessage('Please enter or select a year.');
-    ComboYear.SetFocus;
-    Exit;
-  end;
-
-  TempYear := StrToIntDef(YearText, 0);
-  if (TempYear < 1900) or (TempYear > 2100) then
-  begin
-    ShowMessage('Please enter a valid year (1900-2100).');
-    ComboYear.SetFocus;
-    Exit;
-  end;
-
-  FSelectedYear := TempYear;
-  RgServices.ReportService.GetMonthlyOverviewReport(FSelectedYear, Items, Totals);
+  RgServices.ReportService.GetMonthlyOverviewReport(FFromDate, FToDate, Items, Totals);
 
   // Add monthly rows
   for i := 0 to High(Items) do
@@ -216,11 +112,6 @@ begin
   ListItem.SubItems.Add(FormatCurr(FMT_CURR_DISPLAY, Totals.Revenue));
   ListItem.SubItems.Add(FormatCurr(FMT_CURR_DISPLAY, Totals.PaymentsReceived));
   ListItem.SubItems.Add(FormatCurr(FMT_CURR_DISPLAY, Totals.OpenAmount));
-end;
-
-procedure TMonthlyOverviewReportForm.RefreshButtonClick(Sender: TObject);
-begin
-  RefreshReport;
 end;
 
 end.

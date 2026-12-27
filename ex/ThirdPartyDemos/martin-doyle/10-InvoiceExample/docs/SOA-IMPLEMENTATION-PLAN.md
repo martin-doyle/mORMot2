@@ -71,8 +71,8 @@ end;
 IRgReportService = interface(IInvokable)
   function GetOpenItemsReport(AFromDate, AToDate: TDateTime; AMinAmount: currency; out AItems: TDtoOpenItemDynArray): integer;
   function GetPaymentReceiptsReport(AFromDate, AToDate: TDateTime; out AItems: TDtoPaymentReceiptDynArray): integer;
-  function GetCustomerRevenueReport(AYear: integer; out AItems: TDtoCustomerRevenueDynArray): integer;
-  function GetMonthlyOverviewReport(AYear: integer; out AItems: TDtoMonthlyOverviewDynArray; out ATotals: TDtoMonthlyOverview): integer;
+  function GetCustomerRevenueReport(AFromDate, AToDate: TDateTime; out AItems: TDtoCustomerRevenueDynArray): integer;
+  function GetMonthlyOverviewReport(AFromDate, AToDate: TDateTime; out AItems: TDtoMonthlyOverviewDynArray; out ATotals: TDtoMonthlyOverview): integer;
 end;
 ```
 

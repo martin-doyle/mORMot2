@@ -45,24 +45,10 @@ type
   { TPaymentReceiptsReportForm }
 
   TPaymentReceiptsReportForm = class(TReportBaseForm)
-    LabelFromDate: TLabel;
-    EditFromDate: TEdit;
-    LabelToDate: TLabel;
-    EditToDate: TEdit;
-    RefreshButton: TButton;
-    procedure RefreshButtonClick(Sender: TObject);
-  private
-    FFromDate: TDateTime;
-    FToDate: TDateTime;
-    function ValidateFilters: Boolean;
   protected
     procedure ConfigureColumns; override;
     procedure LoadData; override;
     function GetReportTitle: string; override;
-    procedure SetupBaseLayout; override;
-  public
-    constructor Create(AOwner: TComponent); override;
-    destructor Destroy; override;
   end;
 
 var
@@ -76,115 +62,27 @@ uses
   mormot.core.text,
   mormot.core.unicode,
   mdDates,
-  mdNumbers;
+  mdNumbers,
+  rgConst;
 
 type
-  TMDListColumn = mdGrids.TMDListColumn;
   TMDListItem = mdGrids.TMDListItem;
 
 {$R *.dfm}
 
 { TPaymentReceiptsReportForm }
 
-constructor TPaymentReceiptsReportForm.Create(AOwner: TComponent);
-begin
-  inherited Create(AOwner);
-
-  // Default filter values: last 30 days
-  FToDate := Date;
-  FFromDate := Date - 30;
-
-  EditFromDate.Text := AppDateToStr(FFromDate);
-  EditToDate.Text := AppDateToStr(FToDate);
-end;
-
-destructor TPaymentReceiptsReportForm.Destroy;
-begin
-  inherited Destroy;
-end;
-
 function TPaymentReceiptsReportForm.GetReportTitle: string;
 begin
   Result := 'Payment Receipts Report';
 end;
 
-procedure TPaymentReceiptsReportForm.SetupBaseLayout;
-var
-  BaseHeight: Integer;
-begin
-  inherited SetupBaseLayout;
-
-  BaseHeight := Canvas.TextHeight('Ag');
-  if BaseHeight < 16 then
-    BaseHeight := 16;
-
-  // Adjust filter panel height
-  FilterPanel.Height := Round(4 * BaseHeight);
-
-  // Position filter controls
-  LabelFromDate.Top := Round(1.2 * BaseHeight);
-  EditFromDate.Top := LabelFromDate.Top - 2;
-  LabelToDate.Top := LabelFromDate.Top;
-  EditToDate.Top := EditFromDate.Top;
-  RefreshButton.Top := EditFromDate.Top - 2;
-
-  // Set form size
-  Width := 700;
-  Height := 500;
-end;
-
 procedure TPaymentReceiptsReportForm.ConfigureColumns;
-var
-  Col: TMDListColumn;
 begin
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Date';
-  Col.Width := 100;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Customer';
-  Col.Width := 250;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Invoice No';
-  Col.Width := 120;
-
-  Col := FResultGrid.Columns.Add;
-  Col.Caption := 'Amount Paid';
-  Col.Width := 120;
-  Col.Alignment := taRightJustify;
-end;
-
-function TPaymentReceiptsReportForm.ValidateFilters: Boolean;
-var
-  TempDate: TDateTime;
-begin
-  Result := False;
-
-  if not AppTryStrToDate(EditFromDate.Text, TempDate) then
-  begin
-    ShowMessage(Format('Please enter a valid From Date (%s).', [AppDateFormatHint]));
-    EditFromDate.SetFocus;
-    Exit;
-  end;
-  FFromDate := TempDate;
-
-  if not AppTryStrToDate(EditToDate.Text, TempDate) then
-  begin
-    ShowMessage(Format('Please enter a valid To Date (%s).', [AppDateFormatHint]));
-    EditToDate.SetFocus;
-    Exit;
-  end;
-  FToDate := TempDate;
-
-  if FFromDate > FToDate then
-  begin
-    ShowMessage('From Date must be before or equal to To Date.');
-    EditFromDate.SetFocus;
-    Exit;
-  end;
-
-  Result := True;
+  FResultGrid.AddColumn('Date', SampleDate);
+  FResultGrid.AddColumn('Customer', SampleCompany, taLeftJustify, True);
+  FResultGrid.AddColumn('Invoice No', SampleOrderNo);
+  FResultGrid.AddColumn('Amount Paid', SampleMoney, taRightJustify);
 end;
 
 procedure TPaymentReceiptsReportForm.LoadData;
@@ -193,28 +91,17 @@ var
   i: integer;
   ListItem: TMDListItem;
 begin
-  if not ValidateFilters then
-    Exit;
-
   RgServices.ReportService.GetPaymentReceiptsReport(FFromDate, FToDate, Items);
 
   for i := 0 to High(Items) do
   begin
     ListItem := FResultGrid.Items.Add;
-    if Items[i].PaymentDate > 0 then
-      ListItem.Caption := AppDateToStr(Items[i].PaymentDate)
-    else
-      ListItem.Caption := '';
+    ListItem.Caption := AppDateToStr(Items[i].PaymentDate);
     ListItem.SubItems.Add(Utf8ToString(Items[i].Company));
     ListItem.SubItems.Add(Utf8ToString(Items[i].OrderNo));
     ListItem.SubItems.Add(FormatCurr(FMT_CURR_DISPLAY, Items[i].AmountPaid));
     ListItem.Data := Pointer(PtrInt(Items[i].OrderID));
   end;
-end;
-
-procedure TPaymentReceiptsReportForm.RefreshButtonClick(Sender: TObject);
-begin
-  RefreshReport;
 end;
 
 end.

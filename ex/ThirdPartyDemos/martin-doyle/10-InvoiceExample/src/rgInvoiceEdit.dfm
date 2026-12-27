@@ -8,14 +8,11 @@ object InvoiceEditForm: TInvoiceEditForm
   Color = clBtnFace
   Font.Color = clWindowText
   Font.Style = []
-  OldCreateOrder = True
   Position = poDesktopCenter
   OnCloseQuery = FormCloseQuery
   OnCreate = FormCreate
   OnDestroy = FormDestroy
   OnShow = FormShow
-  PixelsPerInch = 96
-  TextHeight = 13
   object LabelCustomer: TLabel
     Left = 16
     Top = 20

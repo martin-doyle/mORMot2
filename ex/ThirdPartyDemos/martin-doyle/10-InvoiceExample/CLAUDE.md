@@ -63,14 +63,17 @@ Layout support is built into `TMDChildForm`. All forms inherit it.
 
 ```pascal
 // In SetupLayout (called from FormShow for GTK2 height finalization):
-InitLayout(LabelFoo.Height, EditFoo.Height, 7.0, 18.75);
+InitLayout(Canvas.TextHeight('Ag'), EditFoo.Height,
+  LayoutLabelWidth(Self, [LabelFoo]), LayoutEditWidth(Self, [SampleCompany]));
 PrepareLabelEdit(LabelFoo, EditFoo);  // AutoSize off, uniform sizes, centered, FocusControl
 LabelFoo.SetBounds(Layout.Margins.Left, Layout.Margins.Top, LabelWidth, EditHeight);
 Layout.Place(LabelFoo, EditFoo, ldRight, 1.0);
 Layout.AutoSizeForm;
 ```
 
-- `InitLayout(ALabelHeight, AEditHeight, ALabelWidthMult, AEditWidthMult)` — creates `TLayoutHelper`, stores dimensions as properties (`LabelHeight`, `EditHeight`, `LabelWidth`, `EditWidth`)
+- `InitLayout(ALabelHeight, AEditHeight, ALabelWidth, AEditWidth)` — creates `TLayoutHelper`, stores dimensions as properties (`LabelHeight`, `EditHeight`, `LabelWidth`, `EditWidth`)
+- Widths come from the longest text (`Layout*Width`, samples in `rgConst.pas`), never from pixels or multiples of the text height
+- `FitRows(ARows, AMinRows)` — for dialogs with a grid: places it by the overridden `PlaceRows`, with fewer rows on a low screen
 - `PrepareLabel(ALabel)` — sets AutoSize off, uniform width/height, tlCenter
 - `PrepareEdit(AEdit)` — sets uniform width
 - `PrepareLabelEdit(ALabel, AEdit)` — calls both + sets FocusControl (preparation only, no placement)

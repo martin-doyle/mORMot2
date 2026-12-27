@@ -30,10 +30,11 @@ Invoice management application built with the mORMot2 framework.
 
 ## Architecture
 
-The application supports two operating modes, configured via `rechnung.config` (JSON):
+The application supports two operating modes, selected by the `RunMode` constant in
+`src/rgConst.pas`:
 
-- **Local mode** (`"Mode": "local"`): GUI embeds `TRgServer` + SQLite directly
-- **Service mode** (`"Mode": "service"`): GUI connects via HTTP to `RechnungDaemon`
+- **Service mode** (`rmService`, default): GUI connects via HTTP to `RechnungDaemon`
+- **Local mode** (`rmLocal`): GUI embeds `TRgServer` + SQLite directly
 
 ```
 Local mode:
@@ -80,11 +81,12 @@ This keeps the schema to just three tables and avoids JOINs for nested data.
 ### Font-Based Responsive Layout
 
 The layout engine (`Components/mdlayout.pas`) positions controls relative to
-each other using **multiples of the font height** — not absolute pixels or DPI
-percentages.  A single `BaseHeight` (taken from a reference label at runtime)
-drives all margins, spacing, and proportional widths.  Because `BaseHeight`
-changes with the platform's default font and DPI settings, dialogs adapt
-automatically on Windows, Linux, and macOS without design-time anchors.
+each other, without absolute pixels or DPI percentages.  Margins and spacing are
+**multiples of the font height**, the widths of fields, buttons and grid columns
+come from the **longest text** they have to show.  A window gets the size of its
+content; on a low screen its grid shows fewer rows.  Because all of this is
+measured with the platform's default font, dialogs adapt automatically without
+design-time anchors.
 
 ### Cross-Platform Custom Grid
 
@@ -102,7 +104,7 @@ of 5 **SOA interfaces** defined in `rgServiceInterfaces.pas` and implemented
 in `rgServiceImplementation.pas`.  Server implementations inherit from
 `TInjectableObjectRest` and access the ORM via `Self.Server.Orm`.  Forms use
 the global `RgServices` client which resolves interfaces either locally
-(embedded server) or remotely (HTTP client) based on the JSON config.
+(embedded server) or remotely (HTTP client) depending on `RunMode`.
 
 ### About Box with Runtime System Information
 
@@ -154,25 +156,28 @@ lazbuild src/RechnungDaemon.lpi
 
 ## Running
 
-### Local Mode (default)
+### Service Mode (default)
 
-Run the GUI directly. It embeds the server and SQLite database.
-
-### Service Mode
+Start the daemon first: without it the GUI client stops with an error at startup.
 
 ```bash
 # 1. Start the daemon (port 11111)
-./RechnungDaemon --console
+./RechnungDaemon --console      # Windows: RechnungDaemon.exe /console
 
-# 2. Configure the GUI client
-#    Set "Mode": "service" in rechnung.config
-
-# 3. Run the GUI client
-./Rechnung
+# 2. Run the GUI client
+./Rechnung                      # Delphi 7: RechnungDelphi.exe
 ```
+
+Build both from the same sources: the client refuses a daemon with other service
+interfaces.  `HttpHost` and `HttpPort` are constants in `src/rgConst.pas`.
 
 The daemon supports Windows service installation (`/install`, `/start`, `/stop`)
 and Linux daemonization (`--fork`).
+
+### Local Mode
+
+Set `RunMode` to `rmLocal` in `src/rgConst.pas`, rebuild the GUI and run it directly.
+It embeds the server and the SQLite database.
 
 ## Configuration
 

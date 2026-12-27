@@ -9,7 +9,7 @@
   Module : rgServiceInterfaces.pas
 
   Last modified
-    Date : 07.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -87,15 +87,16 @@ type
 
   { IRgReportService }
 
+  // AFromDate and AToDate are both included, 0 = no limit
   IRgReportService = interface(IInvokable)
     ['{5E6F7A8B-9C0D-1E2F-3A4B-C5D6E7F8A9B0}']
     function GetOpenItemsReport(AFromDate, AToDate: TDateTime; AMinAmount: currency;
       out AItems: TDtoOpenItemDynArray): integer;
     function GetPaymentReceiptsReport(AFromDate, AToDate: TDateTime;
       out AItems: TDtoPaymentReceiptDynArray): integer;
-    function GetCustomerRevenueReport(AYear: integer;
+    function GetCustomerRevenueReport(AFromDate, AToDate: TDateTime;
       out AItems: TDtoCustomerRevenueDynArray): integer;
-    function GetMonthlyOverviewReport(AYear: integer;
+    function GetMonthlyOverviewReport(AFromDate, AToDate: TDateTime;
       out AItems: TDtoMonthlyOverviewDynArray; out ATotals: TDtoMonthlyOverview): integer;
   end;
 

@@ -5,7 +5,7 @@
   Module : mdForms.pas
 
   Last modified
-    Date : 26.12.2025
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -58,6 +58,7 @@ type
   protected
     procedure CreateParams(var Params: TCreateParams); override;
     procedure Loaded; override;
+    procedure DoShow; override;
   public
     constructor Create(AOwner: TComponent); overload; override;
     constructor Create(AOwner: TComponent; AParent: TWinControl); reintroduce; overload;
@@ -65,10 +66,20 @@ type
     procedure InitLayout(ALabelHeight, AEditHeight: Integer;
       ALabelWidth, AEditWidth: Single);
     procedure PrepareLabel(ALabel: TLabel);
-    procedure PrepareEdit(AEdit: TEdit);
-    procedure PrepareLabelEdit(ALabel: TLabel; AEdit: TEdit);
+    procedure PrepareEdit(AEdit: TWinControl);
+    procedure PrepareLabelEdit(ALabel: TLabel; AEdit: TWinControl);
     function GetFormMenu: TMainMenu; virtual; abstract;
     function CanChange: boolean; virtual;
+    { GetContentSize: client size a list form needs to show everything and
+      ARows rows; the main window gets its size from it }
+    procedure GetContentSize(ARows: Integer; out AWidth, AHeight: Integer); virtual;
+    { PlaceRows: places a grid with ARows rows and everything below it }
+    procedure PlaceRows(ARows: Integer); virtual;
+    { FitRows: PlaceRows with ARows rows, fewer if the screen is too low, but
+      at least AMinRows; then the form gets the size of its content }
+    procedure FitRows(ARows, AMinRows: Integer);
+    { DateEditChange: OnChange of a date field, an invalid date turns red }
+    procedure DateEditChange(Sender: TObject);
     property Layout: TLayoutHelper read FLayout;
     property LabelHeight: Integer read FLabelHeight;
     property EditHeight: Integer read FEditHeight;
@@ -108,6 +119,9 @@ type
 
 implementation
 
+uses
+  mdDates;
+
 { TMDChildForm }
 
 procedure TMDChildForm.CreateParams(var Params: TCreateParams);
@@ -128,6 +142,16 @@ begin
     Parent := FTempParent;
     Position := poDefault;
   end;
+end;
+
+procedure TMDChildForm.DoShow;
+begin
+  inherited DoShow;
+  // LCL centers before OnShow, which sets the final size: center again
+  {$IFDEF FPC}
+  if not FAsChild then
+    MoveToDefaultPosition;
+  {$ENDIF}
 end;
 
 constructor TMDChildForm.Create(AOwner: TComponent);
@@ -169,12 +193,20 @@ begin
   ALabel.Layout := tlCenter;
 end;
 
-procedure TMDChildForm.PrepareEdit(AEdit: TEdit);
+procedure TMDChildForm.PrepareEdit(AEdit: TWinControl);
 begin
+  // Cocoa would shrink the list to its own preferred width
+  if AEdit is TComboBox then
+  begin
+    {$IFDEF FPC}
+    TComboBox(AEdit).AutoSize := False;
+    {$ENDIF}
+    AEdit.Height := FEditHeight;
+  end;
   AEdit.Width := FEditWidth;
 end;
 
-procedure TMDChildForm.PrepareLabelEdit(ALabel: TLabel; AEdit: TEdit);
+procedure TMDChildForm.PrepareLabelEdit(ALabel: TLabel; AEdit: TWinControl);
 begin
   PrepareLabel(ALabel);
   PrepareEdit(AEdit);
@@ -184,6 +216,37 @@ end;
 function TMDChildForm.CanChange: boolean;
 begin
   Result := True;
+end;
+
+procedure TMDChildForm.GetContentSize(ARows: Integer; out AWidth, AHeight: Integer);
+begin
+  AWidth := 0;
+  AHeight := 0;
+end;
+
+procedure TMDChildForm.PlaceRows(ARows: Integer);
+begin
+end;
+
+procedure TMDChildForm.FitRows(ARows, AMinRows: Integer);
+begin
+  PlaceRows(ARows);
+  while (ARows > AMinRows) and (Layout.ContentHeight > Layout.MaxClientHeight) do
+  begin
+    Dec(ARows);
+    PlaceRows(ARows);
+  end;
+  Layout.AutoSizeForm;
+end;
+
+procedure TMDChildForm.DateEditChange(Sender: TObject);
+var
+  ADate: TDateTime;
+begin
+  if AppTryStrToOptionalDate(TEdit(Sender).Text, ADate) then
+    TEdit(Sender).Font.Color := clWindowText
+  else
+    TEdit(Sender).Font.Color := clRed;
 end;
 
 { TMDDBModeForm }
@@ -257,5 +320,12 @@ procedure TMDDBNavStatForm.SetStatusBarParent(AParent: TWinControl);
 begin
 
 end;
+
+{$IFNDEF FPC}
+initialization
+  // the VCL still defaults to MS Sans Serif: use the font of the system
+  DefFontData.Name := Screen.IconFont.Name;
+  DefFontData.Height := Screen.IconFont.Height;
+{$ENDIF}
 
 end.

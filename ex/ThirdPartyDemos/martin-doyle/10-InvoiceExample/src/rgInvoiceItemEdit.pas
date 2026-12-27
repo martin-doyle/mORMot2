@@ -9,7 +9,7 @@
   Module : rgInvoiceItemEdit.pas
 
   Last modified
-    Date : 13.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -82,7 +82,8 @@ uses
   mormot.core.base,
   mormot.core.text,
   mormot.core.unicode,
-  mdNumbers;
+  mdNumbers,
+  rgConst;
 
 {$R *.dfm}
 
@@ -100,8 +101,10 @@ end;
 
 procedure TInvoiceItemEditForm.SetupLayout;
 begin
-  InitLayout(LabelDescription.Height, EditDescription.Height,
-    7.0 * LabelDescription.Height, 14.0 * LabelDescription.Height);
+  InitLayout(Canvas.TextHeight('Ag'), EditDescription.Height,
+    LayoutLabelWidth(Self, [LabelDescription, LabelQuantity, LabelPrice,
+      LabelDiscount]),
+    LayoutEditWidth(Self, [SampleDescription]));
 
   // Prepare label-edit pairs
   PrepareLabelEdit(LabelDescription, EditDescription);
@@ -111,9 +114,11 @@ begin
   PrepareLabel(LabelPercent);
 
   // Custom edit widths (not uniform)
-  EditQuantity.Width := Round(6 * LabelHeight);
-  EditPrice.Width := Round(8 * LabelHeight);
-  SpinDiscount.Width := Round(4 * LabelHeight);
+  LabelPercent.Width := LayoutLabelWidth(Self, [LabelPercent]);
+  EditPrice.Width := LayoutEditWidth(Self, [SampleMoney]);
+  EditQuantity.Width := EditPrice.Width;
+  // three digits and the arrows
+  SpinDiscount.Width := LayoutEditWidth(Self, ['100']) + Round(1.5 * LabelHeight);
 
   // Position first row
   LabelDescription.SetBounds(Layout.Margins.Left, Layout.Margins.Top,
@@ -133,6 +138,7 @@ begin
   Layout.PlaceRight(LabelDiscount, SpinDiscount, 1.0);
   Layout.PlaceRight(SpinDiscount, LabelPercent, 0.25);
 
+  Layout.FitButtons([OKButton, CancelButton]);
   Layout.PlaceBelow(LabelDiscount, CancelButton, 1.0);
   CancelButton.Left := EditDescription.Left + EditDescription.Width - CancelButton.Width;
   Layout.PlaceLeft(CancelButton, OKButton, 0.5);
@@ -164,14 +170,14 @@ begin
     Exit;
   end;
 
-  if not TryStrToFloat(EditQuantity.Text, TempQty) then
+  if not TryStrToQuantity(EditQuantity.Text, TempQty) then
   begin
     ShowMessage('Please enter a valid quantity.');
     EditQuantity.SetFocus;
     Exit;
   end;
 
-  if not TryStrToCurr(EditPrice.Text, TempPrice) then
+  if not TryStrToMoney(EditPrice.Text, TempPrice) then
   begin
     ShowMessage('Please enter a valid price.');
     EditPrice.SetFocus;

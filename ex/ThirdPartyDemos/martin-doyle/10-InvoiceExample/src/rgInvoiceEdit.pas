@@ -90,8 +90,11 @@ type
     procedure ItemsListGridDblClick(Sender: TObject);
   public
     function GetFormMenu: TMainMenu; override;
+    procedure PlaceRows(ARows: Integer); override;
     function ShowNewInvoice(ACustomerID: longint): Boolean;
     function ShowEditInvoice(AInvoiceID: longint): Boolean;
+    { InvoiceID: of the shown or newly created invoice }
+    property InvoiceID: longint read FInvoiceID;
   end;
 
 var
@@ -100,6 +103,7 @@ var
 implementation
 
 uses
+  Math,
   mormot.core.base,
   mormot.core.datetime,
   mormot.core.json,
@@ -127,29 +131,27 @@ begin
   FItemsListGrid.Parent := Self;
   FItemsListGrid.OnSelectItem := ItemsListGridSelectItem;
   FItemsListGrid.OnDblClick := ItemsListGridDblClick;
+  SetListGridColumns;
+
+  EditSaleDate.OnChange := DateEditChange;
+  EditShipDate.OnChange := DateEditChange;
 end;
 
 procedure TInvoiceEditForm.SetupLayout;
 var
-  GridWidth, ScrollbarWidth: Integer;
+  GridWidth: Integer;
 begin
-  InitLayout(LabelCustomer.Height, EditOrderNo.Height,
-    5.0 * LabelCustomer.Height, 12.0 * LabelCustomer.Height);
-
-  ScrollbarWidth := 16;
-  GridWidth := Round(44 * LabelHeight);
+  InitLayout(Canvas.TextHeight('Ag'), EditOrderNo.Height,
+    LayoutLabelWidth(Self, [LabelCustomer, LabelOrderNo, LabelSaleDate,
+      LabelShipDate]),
+    LayoutEditWidth(Self, [SampleDate, SampleOrderNo]));
 
   // Prepare labels and edits
   PrepareLabel(LabelCustomer);
   PrepareLabel(LabelCustomerValue);
-  LabelCustomerValue.Width := EditWidth;
   PrepareLabelEdit(LabelOrderNo, EditOrderNo);
   PrepareLabelEdit(LabelSaleDate, EditSaleDate);
   PrepareLabelEdit(LabelShipDate, EditShipDate);
-
-  // Date fields are narrower than standard edit width
-  EditSaleDate.Width := Round(8.0 * LabelHeight);
-  EditShipDate.Width := Round(8.0 * LabelHeight);
 
   // Position first row: customer (read-only)
   LabelCustomer.SetBounds(Layout.Margins.Left, Layout.Margins.Top,
@@ -168,72 +170,56 @@ begin
   Layout.PlaceRight(EditSaleDate, LabelShipDate, 1.0);
   Layout.PlaceRight(LabelShipDate, EditShipDate, 1.0);
 
-  // Items toolbar panel
+  // Items grid as wide as its columns, at least as the date row
+  GridWidth := Min(Max(FItemsListGrid.FitWidth,
+      EditShipDate.Left + EditShipDate.Width - Layout.Margins.Left),
+    Layout.MaxClientWidth - Layout.Margins.Left - Layout.Margins.Right);
+  LabelCustomerValue.Width :=
+    Layout.Margins.Left + GridWidth - LabelCustomerValue.Left;
+
+  // Items toolbar panel with its buttons
+  Layout.FitButtons([AddItemButton, EditItemButton, RemoveItemButton]);
+  AddItemButton.Left := 0;
+  AddItemButton.Top := 0;
+  Layout.PlaceRight(AddItemButton, EditItemButton, 0.3);
+  Layout.PlaceRight(EditItemButton, RemoveItemButton, 0.3);
   ItemsToolbarPanel.Width := GridWidth;
-  ItemsToolbarPanel.Height := Round(2.5 * LabelHeight);
+  ItemsToolbarPanel.Height := AddItemButton.Height;
   Layout.PlaceBelow(LabelSaleDate, ItemsToolbarPanel, 1.0);
 
-  // Position toolbar buttons within panel (manual positioning)
-  AddItemButton.Left := 0;
-  AddItemButton.Top := (ItemsToolbarPanel.Height - AddItemButton.Height) div 2;
-  Layout.PlaceRight(AddItemButton, EditItemButton, 0.5);
-  Layout.PlaceRight(EditItemButton, RemoveItemButton, 0.5);
+  FItemsListGrid.Width := GridWidth;
+  Layout.PlaceBelow(ItemsToolbarPanel, FItemsListGrid, 0.3);
+  Layout.FitButtons([SaveButton, CancelButton]);
+  FitRows(InvoiceItemRows, MinGridRows);
+end;
 
-  // Items grid
-  FItemsListGrid.ClientHeight := Round(12 * LabelHeight);
-  FItemsListGrid.ClientWidth := GridWidth;
-  ScrollbarWidth := FItemsListGrid.Width - GridWidth;
-  Layout.PlaceBelow(ItemsToolbarPanel, FItemsListGrid, 0.2);
+procedure TInvoiceEditForm.PlaceRows(ARows: Integer);
+begin
+  FItemsListGrid.Height := FItemsListGrid.RowsHeight(ARows);
+  FItemsListGrid.FitColumns;
 
-  // Total label
-  LabelTotalValue.Width := GridWidth - ScrollbarWidth;
-  Layout.PlaceBelowRight(FItemsListGrid, LabelTotalValue, 0.1);
+  // Total below the amounts
+  LabelTotalValue.AutoSize := False;
+  LabelTotalValue.SetBounds(FItemsListGrid.Left,
+    FItemsListGrid.Top + FItemsListGrid.Height + LabelHeight div 2,
+    FItemsListGrid.ColumnsWidth, LabelHeight);
 
-  // Place buttons below last edit
-  Layout.PlaceBelowRight(LabelTotalValue, CancelButton, 1.0);
+  // Buttons at the right edge of the grid
+  Layout.PlaceBelow(LabelTotalValue, CancelButton, 1.0);
+  CancelButton.Left :=
+    FItemsListGrid.Left + FItemsListGrid.Width - CancelButton.Width;
   Layout.PlaceLeft(CancelButton, SaveButton, 0.5);
-
-  // Auto-size form based on content
-  Layout.AutoSizeForm;
 end;
 
 procedure TInvoiceEditForm.SetListGridColumns;
-var
-  Col: TMDListColumn;
-  BaseHeight: Integer;
 begin
-  BaseHeight := LabelCustomer.Height;
-
   FItemsListGrid.RowSelect := True;
-
-  Col := FItemsListGrid.Columns.Add;
-  Col.Caption := 'Pos';
-  Col.Width := Round(3 * BaseHeight);
-  Col.Alignment := taCenter;
-
-  Col := FItemsListGrid.Columns.Add;
-  Col.Caption := 'Description';
-  Col.Width := Round(18 * BaseHeight);
-
-  Col := FItemsListGrid.Columns.Add;
-  Col.Caption := 'Qty';
-  Col.Width := Round(4 * BaseHeight);
-  Col.Alignment := taRightJustify;
-
-  Col := FItemsListGrid.Columns.Add;
-  Col.Caption := 'Price';
-  Col.Width := Round(6 * BaseHeight);
-  Col.Alignment := taRightJustify;
-
-  Col := FItemsListGrid.Columns.Add;
-  Col.Caption := 'Disc%';
-  Col.Width := Round(4 * BaseHeight);
-  Col.Alignment := taRightJustify;
-
-  Col := FItemsListGrid.Columns.Add;
-  Col.Caption := 'Amount';
-  Col.Width := Round(7 * BaseHeight);
-  Col.Alignment := taRightJustify;
+  FItemsListGrid.AddColumn('Pos', '999', taCenter);
+  FItemsListGrid.AddColumn('Description', SampleDescription, taLeftJustify, True);
+  FItemsListGrid.AddColumn('Qty', '9,999.99', taRightJustify);
+  FItemsListGrid.AddColumn('Price', SampleMoney, taRightJustify);
+  FItemsListGrid.AddColumn('Disc%', '100', taRightJustify);
+  FItemsListGrid.AddColumn('Amount', SampleMoney, taRightJustify);
 end;
 
 procedure TInvoiceEditForm.LoadItemsToListGrid;
@@ -403,7 +389,7 @@ begin
     Exit;
   end;
 
-  if not AppTryStrToDate(EditShipDate.Text, ShipDate) then
+  if not AppTryStrToOptionalDate(EditShipDate.Text, ShipDate) then
   begin
     ShowMessage(Format('Please enter a valid due date (%s).', [AppDateFormatHint]));
     EditShipDate.SetFocus;
@@ -423,14 +409,13 @@ procedure TInvoiceEditForm.SaveButtonClick(Sender: TObject);
 var
   Invoice: TDtoInvoiceSave;
   SaleDate, ShipDate: TDateTime;
-  NewID: longint;
   SaveResult: TInvoiceEditResult;
 begin
   if not ValidateInput then
     Exit;
 
   AppTryStrToDate(EditSaleDate.Text, SaleDate);
-  AppTryStrToDate(EditShipDate.Text, ShipDate);
+  AppTryStrToOptionalDate(EditShipDate.Text, ShipDate);
 
   Finalize(Invoice);
   FillChar(Invoice, SizeOf(Invoice), 0);
@@ -440,7 +425,7 @@ begin
   Invoice.Items := FItems;
 
   if FIsNew then
-    SaveResult := RgServices.InvoiceService.CreateInvoice(FCustomerID, Invoice, NewID)
+    SaveResult := RgServices.InvoiceService.CreateInvoice(FCustomerID, Invoice, FInvoiceID)
   else
     SaveResult := RgServices.InvoiceService.UpdateInvoice(FInvoiceID, Invoice);
 
@@ -454,6 +439,8 @@ begin
       ShowMessage('Invoice not found.');
     ierMissingField:
       ShowMessage('Required field is missing.');
+    ierInvalidDiscount:
+      ShowMessage('Discount must be between 0 and 100 percent.');
     ierDatabaseError:
       ShowMessage('Database error. Invoice could not be saved.');
   end;
@@ -483,7 +470,6 @@ end;
 
 procedure TInvoiceEditForm.FormShow(Sender: TObject);
 begin
-  SetListGridColumns;
   SetupLayout;
 end;
 

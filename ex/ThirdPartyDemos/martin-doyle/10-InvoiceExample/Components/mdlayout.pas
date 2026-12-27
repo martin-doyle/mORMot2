@@ -10,7 +10,7 @@
     adjustments without using anchors or RAD-style constraints.
 
   Last modified
-    Date : 26.12.2025
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -38,7 +38,12 @@ unit mdLayout;
 interface
 
 uses
-  Classes, SysUtils, Controls, Forms, StdCtrls, ExtCtrls, Graphics;
+  Classes, SysUtils, Controls, Forms, StdCtrls, ExtCtrls, Graphics,
+  {$IFDEF FPC}
+  LCLIntf, LCLType
+  {$ELSE}
+  Windows
+  {$ENDIF};
 
 type
   // Direction for relative placement
@@ -69,6 +74,26 @@ function LayoutMarginsCustom(ALeft, ATop, ARight, ABottom, AMiddle: Integer): TL
 function LayoutSectionSpacing(const AMargins: TLayoutMargins; AMultiplier: Single): Integer;
 function LayoutSpacingProportional(ADistance: Single): TLayoutSpacing;
 function LayoutSpacingFixed(APixels: Integer): TLayoutSpacing;
+
+{ Control widths from the texts they have to show, measured with the font of
+  AForm: the ratio of text width to text height differs from font to font.
+  Frames, arrows and gaps are shares of the text height }
+
+{ LayoutTextWidth: width of the widest text; '&' of a caption is not counted }
+function LayoutTextWidth(AForm: TCustomForm; const ATexts: array of string): Integer;
+function LayoutEditWidth(AForm: TCustomForm; const ATexts: array of string): Integer;
+{ LayoutComboWidth: for the widest item }
+function LayoutComboWidth(AForm: TCustomForm; ACombo: TComboBox): Integer;
+function LayoutCheckBoxWidth(AForm: TCustomForm; ACheckBox: TCheckBox): Integer;
+{ LayoutLabelWidth, LayoutButtonWidth: common width for the widest caption }
+function LayoutLabelWidth(AForm: TCustomForm; const ALabels: array of TLabel): Integer;
+function LayoutButtonWidth(AForm: TCustomForm; const AButtons: array of TButton): Integer;
+
+{ LayoutWorkArea: usable screen area of the monitor with the main window }
+function LayoutWorkArea: TRect;
+{ LayoutMaxClientWidth, LayoutMaxClientHeight: the work area without the frame }
+function LayoutMaxClientWidth: Integer;
+function LayoutMaxClientHeight(AForm: TCustomForm): Integer;
 
 type
   { TLayoutHelper - Main layout helper class }
@@ -114,7 +139,17 @@ type
     function CalculateTotalHeight(const AControls: array of TControl): Integer;
     function CalculateTotalWidth(const AControls: array of TControl): Integer;
 
+    // FitButtons: common width for the widest caption, height for the text
+    procedure FitButtons(const AButtons: array of TButton);
+
     // Form sizing
+    // MaxClientWidth, MaxClientHeight: client area that fits on the screen
+    function MaxClientWidth: Integer;
+    function MaxClientHeight: Integer;
+    // ContentWidth, ContentHeight: all controls and the margins
+    function ContentWidth: Integer;
+    function ContentHeight: Integer;
+    // AutoSizeForm: size of the content, scroll bars if the screen is smaller
     procedure AutoSizeForm(AMinWidth: Integer = 0; AMinHeight: Integer = 0);
     procedure CenterControl(const AControl: TControl; AHorizontal: Boolean = True; AVertical: Boolean = True);
 
@@ -155,7 +190,7 @@ procedure LayoutAboutDialog(AForm: TForm; AImageCtrl, AHeaderLabel: TControl;
 implementation
 
 uses
-  Math;
+  Math, Menus;
 
 { Record factory functions }
 
@@ -193,6 +228,97 @@ function LayoutSpacingFixed(APixels: Integer): TLayoutSpacing;
 begin
   Result.Distance := APixels;
   Result.Mode := smFixed;
+end;
+
+{ Control widths }
+
+function LayoutTextWidth(AForm: TCustomForm; const ATexts: array of string): Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  AForm.Canvas.Font := AForm.Font;
+  for i := Low(ATexts) to High(ATexts) do
+    Result := Max(Result, AForm.Canvas.TextWidth(StripHotkey(ATexts[i])));
+end;
+
+function TextShare(AForm: TCustomForm; AFactor: Single): Integer;
+begin
+  Result := Round(AFactor * AForm.Canvas.TextHeight('Ag'));
+end;
+
+function LayoutEditWidth(AForm: TCustomForm; const ATexts: array of string): Integer;
+begin
+  Result := LayoutTextWidth(AForm, ATexts) + TextShare(AForm, 1.0);
+end;
+
+function LayoutComboWidth(AForm: TCustomForm; ACombo: TComboBox): Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  for i := 0 to ACombo.Items.Count - 1 do
+    Result := Max(Result, LayoutTextWidth(AForm, [ACombo.Items[i]]));
+  Result := Result + TextShare(AForm, 2.5);
+end;
+
+function LayoutCheckBoxWidth(AForm: TCustomForm; ACheckBox: TCheckBox): Integer;
+begin
+  Result := LayoutTextWidth(AForm, [ACheckBox.Caption]) + TextShare(AForm, 2.0);
+end;
+
+function LayoutLabelWidth(AForm: TCustomForm; const ALabels: array of TLabel): Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  for i := Low(ALabels) to High(ALabels) do
+    Result := Max(Result, LayoutTextWidth(AForm, [ALabels[i].Caption]));
+end;
+
+function LayoutButtonWidth(AForm: TCustomForm; const AButtons: array of TButton): Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  for i := Low(AButtons) to High(AButtons) do
+    Result := Max(Result, LayoutTextWidth(AForm, [AButtons[i].Caption]));
+  Result := Result + TextShare(AForm, 2.0);
+end;
+
+function LayoutWorkArea: TRect;
+var
+  M: TMonitor;
+begin
+  M := nil;
+  if Application.MainForm <> nil then
+    M := Application.MainForm.Monitor;
+  if (M = nil) and (Screen.MonitorCount > 0) then
+    M := Screen.Monitors[0];
+  if M <> nil then
+    Result := M.WorkareaRect
+  else
+    Result := Rect(0, 0, 0, 0);
+  if Result.Right <= Result.Left then
+    Result := Rect(0, 0, Screen.Width, Screen.Height);
+end;
+
+function LayoutMaxClientWidth: Integer;
+var
+  Area: TRect;
+begin
+  Area := LayoutWorkArea;
+  Result := Area.Right - Area.Left - 2 * GetSystemMetrics(SM_CXSIZEFRAME);
+end;
+
+function LayoutMaxClientHeight(AForm: TCustomForm): Integer;
+var
+  Area: TRect;
+begin
+  // the title bar belongs to the window manager: at least a line with its gaps
+  Area := LayoutWorkArea;
+  Result := Area.Bottom - Area.Top - 2 * GetSystemMetrics(SM_CYSIZEFRAME) -
+    Max(GetSystemMetrics(SM_CYCAPTION), TextShare(AForm, 2.0));
 end;
 
 { TLayoutHelper }
@@ -428,22 +554,78 @@ begin
   Result := MaxRight;
 end;
 
-procedure TLayoutHelper.AutoSizeForm(AMinWidth: Integer = 0; AMinHeight: Integer = 0);
+procedure TLayoutHelper.FitButtons(const AButtons: array of TButton);
 var
-  MaxRight, MaxBottom: Integer;
+  i, W: Integer;
+begin
+  W := LayoutButtonWidth(FForm, AButtons);
+  for i := Low(AButtons) to High(AButtons) do
+    AButtons[i].SetBounds(AButtons[i].Left, AButtons[i].Top, W,
+      Max(AButtons[i].Height, TextShare(FForm, 1.3)));
+end;
+
+function TLayoutHelper.MaxClientWidth: Integer;
+begin
+  Result := LayoutMaxClientWidth;
+end;
+
+function TLayoutHelper.MaxClientHeight: Integer;
+begin
+  Result := LayoutMaxClientHeight(FForm);
+end;
+
+function TLayoutHelper.ContentWidth: Integer;
+var
   i: Integer;
 begin
-  MaxRight := 0;
-  MaxBottom := 0;
-
+  Result := 0;
   for i := 0 to FForm.ControlCount - 1 do
-  begin
-    MaxRight := Max(MaxRight, FForm.Controls[i].Left + FForm.Controls[i].Width);
-    MaxBottom := Max(MaxBottom, FForm.Controls[i].Top + FForm.Controls[i].Height);
-  end;
+    Result := Max(Result, FForm.Controls[i].Left + FForm.Controls[i].Width);
+  Result := Result + FMargins.Right;
+end;
 
-  FForm.ClientWidth := Max(AMinWidth, MaxRight + FMargins.Right);
-  FForm.ClientHeight := Max(AMinHeight, MaxBottom + FMargins.Bottom);
+function TLayoutHelper.ContentHeight: Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  for i := 0 to FForm.ControlCount - 1 do
+    Result := Max(Result, FForm.Controls[i].Top + FForm.Controls[i].Height);
+  Result := Result + FMargins.Bottom;
+end;
+
+procedure SetScrollRange(ABar: TControlScrollBar; APage, ARange: Integer);
+begin
+  if ARange <= APage then
+    ARange := 0;
+  ABar.Range := ARange;
+  {$IFDEF FPC}
+  if ARange > 0 then
+    ABar.Page := APage;
+  {$ENDIF}
+end;
+
+procedure TLayoutHelper.AutoSizeForm(AMinWidth: Integer = 0; AMinHeight: Integer = 0);
+var
+  W, H, ControlsRight, PageW, PageH: Integer;
+begin
+  W := Max(AMinWidth, ContentWidth);
+  H := Max(AMinHeight, ContentHeight);
+  ControlsRight := ContentWidth - FMargins.Right;
+  if H > MaxClientHeight then
+    Inc(W, GetSystemMetrics(SM_CXVSCROLL));
+  FForm.ClientWidth := Min(W, MaxClientWidth);
+  FForm.ClientHeight := Min(H, MaxClientHeight);
+
+  // LCL ignores AutoScroll for bsDialog: set page and range directly
+  PageW := FForm.ClientWidth;
+  PageH := FForm.ClientHeight;
+  if H > PageH then
+    Dec(PageW, GetSystemMetrics(SM_CXVSCROLL));
+  if ControlsRight > PageW then
+    Dec(PageH, GetSystemMetrics(SM_CYHSCROLL));
+  SetScrollRange(FForm.HorzScrollBar, PageW, ControlsRight);
+  SetScrollRange(FForm.VertScrollBar, PageH, H);
 end;
 
 procedure TLayoutHelper.CenterControl(const AControl: TControl; AHorizontal: Boolean = True; AVertical: Boolean = True);
@@ -581,13 +763,15 @@ begin
       Layout.Place(AInfoLabels[High(AInfoLabels)], ALine, ldBelow, 0.8);
     end;
 
-    // Place system info labels
+    // Place system info labels below separator
     if Length(ASystemLabels) > 0 then
     begin
-      if Length(AInfoLabels) > 0 then
-        Layout.Place(AInfoLabels[0], ASystemLabels[0], ldBelow, 3.0)
+      if ALine <> nil then
+        Layout.Place(ALine, ASystemLabels[0], ldBelow, 0.8)
+      else if Length(AInfoLabels) > 0 then
+        Layout.Place(AInfoLabels[High(AInfoLabels)], ASystemLabels[0], ldBelow, 1.0)
       else
-        Layout.Place(AHeaderLabel, ASystemLabels[0], ldBelow, 3.0);
+        Layout.Place(AHeaderLabel, ASystemLabels[0], ldBelow, 1.0);
 
       for i := 1 to High(ASystemLabels) do
         Layout.Place(ASystemLabels[i-1], ASystemLabels[i], ldBelow, 0.5);

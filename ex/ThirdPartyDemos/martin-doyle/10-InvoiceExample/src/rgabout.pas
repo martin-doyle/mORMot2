@@ -9,7 +9,7 @@
   Module : rgAbout.pas
 
   Last modified
-    Date : 13.02.2026
+    Date : 27.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -110,14 +110,14 @@ begin
   GetMemoryInfo(MS, True);
   Memory.Caption := GetMemoryInfoText;
 
-  InitLayout(SKUName.Height, SKUName.Height, 0, 0);
+  InitLayout(Canvas.TextHeight('Ag'), OKButton.Height, 0, 0);
 
   // Place image
   ImageMain.SetBounds(Layout.Margins.Left, Layout.Margins.Top,
     ImageMain.Width, ImageMain.Height);
 
   // Place header label with larger font
-  LabelmORMot.Font.Size := Round(1.2 * SKUName.Height);
+  LabelmORMot.Font.Height := -Round(1.6 * LabelHeight);
   LabelmORMot.Font.Style := [fsBold];
   LabelmORMot.SetBounds(
     Layout.Margins.Left + ImageMain.Width + Layout.Margins.Middle,
@@ -143,16 +143,14 @@ begin
   // Place remaining system info labels
   Layout.PlaceColumn(OS, [CPU, BIOS, Memory], LayoutSpacingProportional(0.5));
 
+  // Place OK button below the texts, at the end of the line
+  Layout.FitButtons([OKButton]);
+  OKButton.SetBounds(Line.Left + Line.Width - OKButton.Width,
+    Memory.Top + Memory.Height + Layout.Margins.Bottom,
+    OKButton.Width, OKButton.Height);
+
   // Auto-size form based on content
   Layout.AutoSizeForm;
-
-  // Place OK button at bottom-right
-  OKButton.SetBounds(
-    ClientWidth - Layout.Margins.Right - OKButton.Width,
-    ClientHeight - Layout.Margins.Bottom - OKButton.Height,
-    OKButton.Width,
-    OKButton.Height
-  );
 
   Position := poDesktopCenter;
 end;
