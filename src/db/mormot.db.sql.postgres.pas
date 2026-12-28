@@ -97,6 +97,7 @@ type
     fPrepared: TRawUtf8List;
     fPGConn: pointer; // the associated low-level provider connection
     fAsync: TSqlDBPostgresAsync;
+    fPreparedOffset: integer; // added to the index, to never reuse a name
     // return statement index in fPrepared cache array
     function PrepareCached(const aSql: RawUtf8; aParamCount: integer;
       out aName: RawUtf8): integer;
@@ -156,13 +157,16 @@ type
     /// return current pipeline status
     function PipelineStatus: integer;
     /// read PipelineSync result and check it's OK
+    // - may raise an ESqlDBPostgres, e.g. if the implicit COMMIT did fail
+    // - after such an exception, or one from GetPipelineResult, call it again
+    // to be able to read the results of the next statements
     procedure CheckPipelineSync;
     /// direct access to the associated PPGconn connection
     property Direct: pointer
       read fPGConn;
     /// how many prepared statements are currently cached for this connection
     function PreparedCount: integer;
-    /// access to the raw socket of this connection
+    /// access to the raw socket of this connection, or nil if disconnected
     // - warning: over TLS, the socket state may not match the actual data state
     function Socket: TNetSocket;
     /// check if there is some pending input at the raw socket of this connection
@@ -279,7 +283,8 @@ type
   ESqlDBPostgresAsync = class(ESynException);
 
   /// tune TSqlDBPostgresConnectionProperties.NewAsyncStatementPrepared()
-  // - asoForcePipelineSync will call PipelineSync for each ExecuteAsync
+  // - asoForcePipelineSync will call PipelineSync for each ExecuteAsync, so
+  // that a SQL error won't affect the other statements
   // - asoForceConnectionFlush will call Connection.Flush (for modified libpq)
   TSqlDBPostgresAsyncStatementOptions = set of (
     asoForcePipelineSync,
@@ -289,7 +294,7 @@ type
   /// event signature for TSqlDBPostgresAsyncStatement.ExecuteAsync() callback
   // - implementation should retrieve the data from Statement.Column*(), then
   // process it using the opaque Context - typically a TConnectionAsyncHandle
-  // - is called with Statement = nil on any DB fatal error
+  // - is called with Statement = nil on any SQL or DB fatal error
   TOnSqlDBPostgresAsyncEvent = procedure(
     Statement: TSqlDBPostgresAsyncStatement; Context: PtrInt) of object;
 
@@ -359,6 +364,7 @@ type
     fName: RawUtf8;
     fOnThreadStart: TOnNotifyThread;
     fProcessing: boolean;
+    function GetTaskResult(const Task: TSqlDBPostgresAsyncTask): TSqlDBPostgresAsyncStatement;
     procedure Execute; override;
   public
     /// initialize the thread
@@ -372,6 +378,10 @@ type
   // - allow to execute several statements within an PostgreSQL pipeline, and
   // return the results using asynchronous callbacks from a background thread
   // - inherits from TSynLocked so you can use Lock/UnLock
+  // - once the connection is lost, all requests on this engine will fail: call
+  // TSqlDBPostgresConnectionProperties.ClearConnectionPool then Async again
+  // - set DeleteConnectionInOwnThread=true before, if ClearConnectionPool is
+  // called from a callback, or if several threads are using Async
   TSqlDBPostgresAsync = class(TObjectOSLock)
   protected
     fConnection: TSqlDBPostgresConnection;
@@ -433,12 +443,12 @@ begin
     if result >= 0 then
     begin
       // never called in practice: already cached in TSqlDBConnection
-      aName := Int64ToHexLower(result); // statement name is index as hexa
+      aName := Int64ToHexLower(fPreparedOffset + result); // statement name
       exit; // already prepared -> we will just give the statement name to PQ
     end;
   end;
   result := fPrepared.Count;
-  aName := Int64ToHexLower(result); // 00,01,...,09,0a,0b,...
+  aName := Int64ToHexLower(fPreparedOffset + result); // 00,01,...,09,0a,0b,...
   PQ.Check(fPGConn, 'Prepare',
     PQ.Prepare(fPGConn, pointer(aName), pointer(aSql), aParamCount, nil));
   fPrepared.Add(aSql);
@@ -524,7 +534,10 @@ begin
   finally
     // any prepared statements will be released with this connection
     if fPrepared <> nil then
+    begin
+      inc(fPreparedOffset, fPrepared.Count);
       fPrepared.Clear;
+    end;
     // let PG driver finish the connection
     if fPGConn <> nil then
     begin
@@ -645,6 +658,8 @@ var
   err: integer;
 begin
   res := PQ.getResult(fPGConn);
+  if res = nil then
+    res := PQ.getResult(fPGConn); // skip the end of a failed statement
   PQ.Check(fPGConn, 'GetResult', res, @res, {andclear=}false);
   err := PQ.ResultStatus(res);
   if err <> PGRES_PIPELINE_SYNC then
@@ -665,12 +680,16 @@ begin
 end;
 
 function TSqlDBPostgresConnection.Socket: TNetSocket;
+var
+  sock: integer; // libpq uses cint even on Win64 :(
 begin
+  result := nil;
   if (self = nil) or
      not Assigned(PQ.socket) then
-    result := nil
-  else
-    result := pointer(PtrUInt(PQ.socket(fPGConn))); // transtype to our wrapper
+    exit;
+  sock := PQ.socket(fPGConn);
+  if sock <> -1 then // libpq's invalid socket sentinel
+    result := pointer(PtrUInt(sock)); // transtype to our wrapper
 end;
 
 function TSqlDBPostgresConnection.SocketHasData: boolean;
@@ -1456,7 +1475,10 @@ begin
       fOwner.Connection.Flush; // may be needed on modified libpq
   except
     // on fatal error don't go any further and notify the pending callbacks
-    fOwner.DoExecuteAsyncError;
+    if fOwner.fConnection.Socket <> nil then
+      fOwner.DoExecuteAsyncError;
+    // if disconnected, the background thread will notify them, because
+    // THttpAsyncServer.AsyncResponse() is ignored from within its own request
   end;
 end;
 
@@ -1491,10 +1513,32 @@ begin
   inherited Create({suspended=}false);
 end;
 
+function TSqlDBPostgresAsyncThread.GetTaskResult(
+  const Task: TSqlDBPostgresAsyncTask): TSqlDBPostgresAsyncStatement;
+begin
+  result := Task.Statement;
+  if asoForcePipelineSync in Task.Options then
+    try
+      result.GetPipelineResult;
+      fOwner.fConnection.CheckPipelineSync; // raise e.g. on COMMIT error
+    except
+      on E: Exception do
+      begin
+        fOwner.fConnection.CheckPipelineSync; // raise again if disconnected
+        SynDBLog.Add.Log(sllWarning, 'GetTaskResult: % during %',
+          [PClass(E)^, result.Sql], self);
+        result := nil; // the next statements are not affected
+      end;
+    end
+  else
+    result.GetPipelineResult; // an error aborts all statements up to the Sync
+end;
+
 procedure TSqlDBPostgresAsyncThread.Execute;
 var
   res: TNetEvents;
   task: TSqlDBPostgresAsyncTask;
+  st: TSqlDBPostgresAsyncStatement;
   {%H-}log: ISynLog;
 begin
   fProcessing := true;
@@ -1517,14 +1561,18 @@ begin
         else
           res := fOwner.fConnection.Socket.WaitFor(-1, [neRead, neError]);
         if Terminated or
-           (neRead in res) then
+           (neRead in res) or
+           fOwner.fTasks.Pending then // to be notified if disconnected
           break;
         SleepHiRes(10); // loop on broken or not yet established connection
       until Terminated;
       if Terminated then
         break;
-      if not fOwner.fTasks.Pending then // happens e.g. during statement parsing
-        continue; // no sleep(): just loop to WaitFor() syscall again
+      if not fOwner.fTasks.Pending then
+      begin
+        SleepHiRes(1); // e.g. statement parsing, or closed by the server
+        continue;
+      end;
       // handle incoming responses from PostgreSQL
       task.OnFinished := nil;
       try
@@ -1533,18 +1581,16 @@ begin
           while not Terminated and
                 fOwner.fTasks.Pop(task) do
           begin
-            task.Statement.GetPipelineResult;
+            st := GetTaskResult(task);
             if Terminated then
               break;
             try
-              task.OnFinished(task.Statement, task.Context);
+              task.OnFinished(st, task.Context);
             except
               // continue anyway on error in the end-user callback (paranoid)
             end;
             task.OnFinished := nil; // was notified
             task.Statement.ReleaseRows;
-            if asoForcePipelineSync in task.Options then
-              fOwner.fConnection.CheckPipelineSync;
             // warning: won't check for the socket state witin the loop: some
             // results may be pending at TLS level, but not at socket/TCP level
           end;
@@ -1659,6 +1705,10 @@ begin
   // initialize the new statement within the acquired lock
   try
     try
+      // result.Prepare() would reconnect, but the statements already prepared
+      // by this engine do not exist on the new connection
+      if not fConnection.IsConnected then
+        ESqlDBPostgresAsync.RaiseUtf8('%.Prepare: connection lost', [self]);
       result := TSqlDBPostgresAsyncStatement.Create(fConnection);
       result.fOwner := self;
       result.fAsyncOptions := Options;

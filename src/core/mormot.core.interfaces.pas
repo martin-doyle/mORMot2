@@ -3258,12 +3258,15 @@ procedure TInterfaceMethod.ArgsValuesAsDocVariant(
   const Values: TVariantDynArray; Input: boolean; Options: TDocVariantOptions);
 begin
   case Kind of
-    pdvObject,
+    pdvObject:
+      if Input then
+        Dest.InitObjectFromVariants(ArgsInputName, Values, Options)
+      else
+        Dest.InitObjectFromVariants(ArgsOutputName, Values, Options);
     pdvObjectFixed:
       begin
-        Dest.InitObjectFromVariants(ArgsInputName, Values, Options);
-        if Kind = pdvObjectFixed then
-          ArgsAsDocVariantFix(Dest, Input);
+        Dest.InitArrayFromVariants(Values, Options); // by reference
+        ArgsAsDocVariantFix(Dest, Input); // into a new object: keep Values[]
       end;
     pdvArray:
       Dest.InitArrayFromVariants(Values, Options);
@@ -7544,8 +7547,11 @@ end;
 
 procedure TInterfaceMethodExecuteRaw.AddInterceptors(
   const Hook: TInterfaceMethodExecuteEventDynArray);
+var
+  i: PtrInt;
 begin
-  MultiEventMerge(fOnExecute, Hook);
+  for i := 0 to length(Hook) - 1 do
+    AddInterceptor(Hook[i]); // ignore duplicates, e.g. on a reused instance
 end;
 
 procedure TInterfaceMethodExecuteRaw.BeforeExecute;
@@ -8443,6 +8449,15 @@ begin
         end;
     end;
   end;
+  // set typName
+  if typName = '' then
+    if rtti <> nil then
+      if rcfWithoutRtti in rtti.Flags then // undefined nested fields
+        Make(['T', parentName, InterlockedIncrement(fNestedId)], typName)
+      else
+        typName := rtti.Name
+    else
+      typName := TYPES_LANG[lngDelphi, typ];
   // recognize some specific types
   case typ of
     wRecord:
@@ -8460,15 +8475,6 @@ begin
          (rtti.Kind = rkClass) then
         typ := ClassToWrapperType(rtti.ValueClass); // recognize e.g. wOrm
   end;
-  // set typName/typAsName
-  if typName = '' then
-    if rtti <> nil then
-      if rcfWithoutRtti in rtti.Flags then // undefined nested fields
-        Make(['T', parentName, InterlockedIncrement(fNestedId)], typName)
-      else
-        typName := rtti.Name
-    else
-      typName := TYPES_LANG[lngDelphi, typ];
   typAsName := GetEnumName(TypeInfo(TWrapperType), ord(typ));
   // generate basic context as TDocVariant fields
   result := _ObjFast([
