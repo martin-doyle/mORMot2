@@ -9,7 +9,7 @@
   Module : rgMain.pas
 
   Last modified
-    Date : 27.12.2026
+    Date : 28.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -135,7 +135,8 @@ type
     procedure UpdateInvoiceList(CustomerID: longint);
     procedure HandleCustomerSelected(Sender: TObject; CustomerID: longint);
     procedure HandlePaymentCompleted(Sender: TObject);
-
+    { HandleException: readable text for a call rejected by the server }
+    procedure HandleException(Sender: TObject; E: Exception);
   end;
 
 var
@@ -146,6 +147,8 @@ implementation
 uses
   Math,
   mormot.core.base,
+  mormot.core.interfaces,
+  mormot.core.os,
   mormot.core.text,
   mormot.core.unicode,
   rgAbout, rgConst, rgReportOpenItems, rgReportPayments, rgReportRevenue,
@@ -192,6 +195,8 @@ begin
   // size after the user leaves the maximized state
   Width := Min(Width, LayoutMaxClientWidth);
   Height := Min(Height, LayoutMaxClientHeight(Self));
+
+  Application.OnException := HandleException;
 
   // Initialize forms
   FCustomerListForm := nil;
@@ -370,6 +375,24 @@ begin
 
   if FCurrentCustomerID > 0 then
     UpdateCustomerSummary;
+end;
+
+procedure TMainForm.HandleException(Sender: TObject; E: Exception);
+begin
+  if E is EInterfaceFactory then
+    case RgServices.LastErrorCode of
+      HTTP_NOTALLOWED:
+      begin
+        ShowMessage(mErrorNotAllowed);
+        Exit;
+      end;
+      HTTP_FORBIDDEN:
+      begin
+        ShowMessage(mErrorSession);
+        Exit;
+      end;
+    end;
+  Application.ShowException(E);
 end;
 
 procedure TMainForm.HelpAboutActionExecute(Sender: TObject);

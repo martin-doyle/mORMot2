@@ -9,7 +9,7 @@
   Module : rgClient.pas
 
   Last modified
-    Date : 07.02.2026
+    Date : 28.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -41,12 +41,15 @@ interface
 uses
   SysUtils,
   mormot.core.base,
+  mormot.core.os,
   mormot.core.interfaces,
   mormot.orm.core, mormot.rest.core, mormot.soa.core,
   mormot.rest.http.client,
   rgData, rgServiceInterfaces, rgServer;
 
 type
+
+  TRgLoginResult = (lrSuccess, lrDenied, lrNoServer);
 
   { TRgServiceClient }
 
@@ -60,10 +63,15 @@ type
     fPaymentService: IRgPaymentService;
     fStatisticsService: IRgStatisticsService;
     fReportService: IRgReportService;
+    procedure ReleaseServices;
   public
     constructor CreateLocal;
-    constructor CreateService(const AHost, APort: RawUtf8);
+    constructor CreateService;
     destructor Destroy; override;
+    { Login: the services of a remote server are only available afterwards }
+    function Login(const AHost, APort, AUserName, APassword: RawUtf8): TRgLoginResult;
+    { LastErrorCode: HTTP status of the last remote call, 0 in local mode }
+    function LastErrorCode: integer;
     property CustomerService: IRgCustomerService read fCustomerService;
     property InvoiceService: IRgInvoiceService read fInvoiceService;
     property PaymentService: IRgPaymentService read fPaymentService;
@@ -85,7 +93,7 @@ constructor TRgServiceClient.CreateLocal;
 begin
   inherited Create;
   fModel := CreateModel;
-  fServer := TRgServer.Create(fModel, DataFile);
+  fServer := TRgServer.Create(fModel, DataFile, {authentication=}false);
   fServer.Services.Resolve(TypeInfo(IRgCustomerService), fCustomerService);
   fServer.Services.Resolve(TypeInfo(IRgInvoiceService), fInvoiceService);
   fServer.Services.Resolve(TypeInfo(IRgPaymentService), fPaymentService);
@@ -93,11 +101,26 @@ begin
   fServer.Services.Resolve(TypeInfo(IRgReportService), fReportService);
 end;
 
-constructor TRgServiceClient.CreateService(const AHost, APort: RawUtf8);
+constructor TRgServiceClient.CreateService;
 begin
   inherited Create;
   fModel := CreateModel;
+end;
+
+function TRgServiceClient.Login(
+  const AHost, APort, AUserName, APassword: RawUtf8): TRgLoginResult;
+begin
+  ReleaseServices;
+  FreeAndNil(fHttpClient);
   fHttpClient := TRestHttpClient.Create(AHost, APort, fModel);
+  if not fHttpClient.SetUser(AUserName, APassword) then
+  begin
+    if fHttpClient.LastErrorCode = HTTP_FORBIDDEN then
+      Result := lrDenied
+    else
+      Result := lrNoServer;
+    Exit;
+  end;
   fHttpClient.ServiceDefine([IRgCustomerService, IRgInvoiceService,
     IRgPaymentService, IRgStatisticsService, IRgReportService], sicShared);
   fHttpClient.Services.Resolve(TypeInfo(IRgCustomerService), fCustomerService);
@@ -105,15 +128,28 @@ begin
   fHttpClient.Services.Resolve(TypeInfo(IRgPaymentService), fPaymentService);
   fHttpClient.Services.Resolve(TypeInfo(IRgStatisticsService), fStatisticsService);
   fHttpClient.Services.Resolve(TypeInfo(IRgReportService), fReportService);
+  Result := lrSuccess;
 end;
 
-destructor TRgServiceClient.Destroy;
+function TRgServiceClient.LastErrorCode: integer;
+begin
+  Result := 0;
+  if fHttpClient <> nil then
+    Result := fHttpClient.LastErrorCode;
+end;
+
+procedure TRgServiceClient.ReleaseServices;
 begin
   fCustomerService := nil;
   fInvoiceService := nil;
   fPaymentService := nil;
   fStatisticsService := nil;
   fReportService := nil;
+end;
+
+destructor TRgServiceClient.Destroy;
+begin
+  ReleaseServices;
   FreeAndNil(fHttpClient);
   FreeAndNil(fServer);
   FreeAndNil(fModel);
@@ -121,13 +157,6 @@ begin
 end;
 
 initialization
-  case RunMode of
-    rmLocal:
-      RgServices := TRgServiceClient.CreateLocal;
-    rmService:
-      RgServices := TRgServiceClient.CreateService(
-        HttpHost, HttpPort);
-  end;
 
 finalization
   FreeAndNil(RgServices);

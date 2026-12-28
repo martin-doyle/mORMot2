@@ -61,7 +61,8 @@ Key source files:
 | `rgServiceInterfaces.pas` | 5 SOA interface definitions + `RegisterInterfaces` |
 | `rgServiceImplementation.pas` | 5 `TInjectableObjectRest` server implementations |
 | `rgServer.pas` | `TRgServer` (`TRestServerDB` + `ServiceDefine`) |
-| `rgClient.pas` | `TRgServiceClient` (resolves interfaces in local/service mode) |
+| `rgClient.pas` | `TRgServiceClient` (login, resolves interfaces in local/service mode) |
+| `rgLogin.pas` | Login dialog, `ConnectServices` |
 | `rgData.pas` | ORM model definitions |
 | `rgDtoTypes.pas` | Data Transfer Objects for UI layer |
 | `rgConst.pas` | Constants, config, version init, logging setup |
@@ -164,7 +165,7 @@ Start the daemon first: without it the GUI client stops with an error at startup
 # 1. Start the daemon (port 11111)
 ./RechnungDaemon --console      # Windows: RechnungDaemon.exe /console
 
-# 2. Run the GUI client
+# 2. Run the GUI client and log in
 ./Rechnung                      # Delphi 7: RechnungDelphi.exe
 ```
 
@@ -174,10 +175,39 @@ interfaces.  `HttpHost` and `HttpPort` are constants in `src/rgConst.pas`.
 The daemon supports Windows service installation (`/install`, `/start`, `/stop`)
 and Linux daemonization (`--fork`).
 
+### Users
+
+```bash
+# First start without users: 'Admin' is created, its random password is shown once
+./RechnungDaemon --console
+
+# New user, or new random password for an existing one (stop the daemon first)
+./RechnungDaemon --password <name> [User|Supervisor|Admin]
+```
+
+- Default group of a new user: `User`.
+- As a service there is no console: run `--password Admin Admin` before the first start.
+
+| Group | Read, create, edit, pay | Delete customers and invoices |
+|-------|-------------------------|-------------------------------|
+| `User` | yes | no |
+| `Supervisor`, `Admin` | yes | yes |
+| `Guest`, others | no | no |
+
 ### Local Mode
 
 Set `RunMode` to `rmLocal` in `src/rgConst.pas`, rebuild the GUI and run it directly.
-It embeds the server and the SQLite database.
+It embeds the server and the SQLite database. No login: whoever can read the file has all data.
+
+## Security
+
+- Login required for all services; rights per group are checked on the server.
+- No default users or passwords. Stored: BCrypt/SCRAM hash only.
+- No ORM access over REST, no CORS.
+- Listens on `127.0.0.1` only: `ListenAddress` in `RechnungDaemon.settings` (`""` = all addresses).
+- **No TLS yet:** business data is sent unencrypted. Keep `127.0.0.1` until TLS is in place.
+- `log/` contains business data (verbose logging).
+- The login adds the tables `AuthUser` and `AuthGroup` to an existing database.
 
 ## Configuration
 

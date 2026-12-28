@@ -9,7 +9,7 @@
   Module : rgConst.pas
 
   Last modified
-    Date : 27.12.2026
+    Date : 28.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -52,6 +52,7 @@ const
   IniDataPath = 'Data';
   { Longest texts to show, for column and field widths;
     money and dates: SampleMoney, SampleDate }
+  SampleUserName = 'firstname.lastname';
   SampleCompany = 'Cayman Divers World Unlimited';
   SampleAddress = '63365 Nez Perce Street, Suite 88';
   SampleCity = 'Santa Catalina Island';
@@ -73,6 +74,10 @@ resourcestring
   mConfirmCancelChanges = 'Are you sure you want to cancel your changes?';
   mErrorInvalidDate = 'Please enter a valid date (%s).';
   mErrorPeriodOrder = 'From Date must be before or equal to To Date.';
+  mErrorLogin = 'Unknown user or wrong password.';
+  mErrorNoServer = 'No connection to the server %s:%s.';
+  mErrorNotAllowed = 'You are not allowed to do this.';
+  mErrorSession = 'Your session has expired. Please restart the application.';
   { Periods of the reports }
   mPeriodAll = 'All';
   mPeriodLast12Months = 'Last 12 months';

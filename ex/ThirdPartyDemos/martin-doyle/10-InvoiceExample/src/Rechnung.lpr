@@ -9,7 +9,7 @@
   Module : Rechnung.dpr
 
   Last modified
-    Date : 26.12.2025
+    Date : 28.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -59,6 +59,7 @@ uses
 
   Forms,
   rgConst,
+  rgLogin,
   rgMain;
 
   {$R *.res}
@@ -67,6 +68,9 @@ begin
   RequireDerivedFormResource := True;
   Application.Scaled := True;
   Application.Initialize;
-  Application.CreateForm(TMainForm, MainForm);
-  Application.Run;
+  if ConnectServices then
+  begin
+    Application.CreateForm(TMainForm, MainForm);
+    Application.Run;
+  end;
 end.

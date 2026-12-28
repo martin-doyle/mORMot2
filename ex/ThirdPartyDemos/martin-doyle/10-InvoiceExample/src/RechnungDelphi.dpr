@@ -9,7 +9,7 @@
   Module : Rechnung.dpr
 
   Last modified
-    Date : 25.08.2024
+    Date : 28.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -58,6 +58,7 @@ uses
   mormot.core.log,
   mormot.db.raw.sqlite3,
   Forms,
+  rgLogin,
   rgMain,
   rgConst;
 
@@ -65,6 +66,9 @@ uses
 
 begin
   Application.Initialize;
-  Application.CreateForm(TMainForm, MainForm);
-  Application.Run;
+  if ConnectServices then
+  begin
+    Application.CreateForm(TMainForm, MainForm);
+    Application.Run;
+  end;
 end.

@@ -9,7 +9,7 @@
   Module : RechnungDaemon.dpr
 
   Last modified
-    Date : 07.02.2026
+    Date : 28.12.2026
     Author : Martin Doyle
     Email : martin-doyle@online.de
 
@@ -45,9 +45,12 @@ uses
   mormot.core.base,
   mormot.core.os,
   mormot.core.log,
+  mormot.core.text,
+  mormot.core.unicode,
   mormot.db.raw.sqlite3,
   mormot.db.raw.sqlite3.static,
   mormot.orm.core,
+  mormot.rest.core,
   mormot.rest.http.server,
   rgConst,
   rgData,
@@ -60,8 +63,14 @@ type
   { TRgDaemonSettings }
 
   TRgDaemonSettings = class(TSynDaemonSettings)
+  private
+    fListenAddress: RawUtf8;
   public
     constructor Create; override;
+  published
+    /// IP address to listen on: 127.0.0.1 = this computer only, '' = all
+    property ListenAddress: RawUtf8
+      read fListenAddress write fListenAddress;
   end;
 
   { TRgDaemon }
@@ -72,6 +81,12 @@ type
     fModel: TOrmModel;
     fServer: TRgServer;
     fHttpServer: TRestHttpServer;
+    procedure OpenServer;
+    procedure CloseServer;
+    { NewPassword: written to the console only, never to the log }
+    procedure NewPassword(const aLogonName, aGroup: RawUtf8);
+    { CustomParseCmd: /password <name> [<group>] }
+    function CustomParseCmd(P: PUtf8Char): boolean; override;
   public
     constructor Create(aSettingsClass: TSynDaemonSettingsClass; const
         aWorkFolder, aSettingsFolder, aLogFolder: TFileName; const
@@ -89,6 +104,7 @@ begin
   Log := LOG_VERBOSE;
   ServiceName := 'RechnungDaemon';
   ServiceDisplayName := 'Rechnung Daemon';
+  ListenAddress := '127.0.0.1';
 end;
 
 { TRgDaemon }
@@ -100,18 +116,65 @@ begin
   inherited Create(aSettingsClass, aWorkFolder, aSettingsFolder, aLogFolder, aSettingsExt, aSettingsName);
 end;
 
-procedure TRgDaemon.Start;
+procedure TRgDaemon.OpenServer;
 begin
-  SQLite3Log.Enter(self);
   fModel := CreateModel;
-  fServer := TRgServer.Create(fModel, DataFile);
+  fServer := TRgServer.Create(fModel, DataFile, {authentication=}true);
   fServer.DB.Synchronous := smOff;
   fServer.DB.LockingMode := lmExclusive;
-  fHttpServer := TRestHttpServer.Create(
-    HttpPort, [fServer], '+', HTTP_DEFAULT_MODE, 4);
-  fHttpServer.AccessControlAllowOrigin := '*';
-  SQLite3Log.Add.Log(sllInfo,
-    'Rechnung HTTP server started on port %', [HttpPort]);
+end;
+
+procedure TRgDaemon.CloseServer;
+begin
+  FreeAndNil(fServer);
+  FreeAndNil(fModel);
+end;
+
+procedure TRgDaemon.NewPassword(const aLogonName, aGroup: RawUtf8);
+begin
+  ConsoleWrite('User: %  Password: %',
+    [aLogonName, fServer.ResetPassword(aLogonName, aGroup)]);
+end;
+
+function TRgDaemon.CustomParseCmd(P: PUtf8Char): boolean;
+var
+  Group: RawUtf8;
+begin
+  Result := IdemPChar(P, 'PASSWORD') and (length(ParamUtf8) > 2);
+  if not Result then
+    Exit;
+  if length(ParamUtf8) > 3 then
+    Group := ParamUtf8[3];
+  try
+    try
+      OpenServer;
+      NewPassword(ParamUtf8[2], Group);
+    finally
+      CloseServer;
+    end;
+  except
+    on E: Exception do
+    begin
+      ConsoleWrite('% - is the daemon still running?', [E.Message], ccLightRed);
+      ExitCode := 1;
+    end;
+  end;
+end;
+
+procedure TRgDaemon.Start;
+var
+  Address: RawUtf8;
+begin
+  SQLite3Log.Enter(self);
+  OpenServer;
+  if not fServer.Orm.TableHasRows(TAuthUser) then
+    NewPassword('Admin', 'Admin');
+  Address := HttpPort;
+  if (fSettings as TRgDaemonSettings).ListenAddress <> '' then
+    Address := Join([(fSettings as TRgDaemonSettings).ListenAddress, ':', HttpPort]);
+  // http.sys can't be bound to an IP address: use sockets on Windows, too
+  fHttpServer := TRestHttpServer.Create(Address, [fServer], '+', useHttpAsync, 4);
+  SQLite3Log.Add.Log(sllInfo, 'Rechnung HTTP server started on %', [Address]);
   FRunning := True;
 end;
 
@@ -129,12 +192,11 @@ begin
     end;
   finally
     try
-      FreeAndNil(fServer);
+      CloseServer;
       SQLite3Log.Add.Log(sllInfo, 'Rechnung server stopped');
     except
       SQLite3Log.Add.Log(sllWarning, 'Error shutting down server');
     end;
-    FreeAndNil(fModel);
     FRunning := false;
   end;
 end;

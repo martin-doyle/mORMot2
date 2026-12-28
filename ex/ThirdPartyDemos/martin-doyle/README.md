@@ -32,7 +32,8 @@ cd <project>/src && lazbuild <project>.lpi
 
 ## Security
 
-- Demo code only: no authentication, plain HTTP.
+- Demo code only: plain HTTP. No authentication, except 10.
+- 10: login, rights per group, bound to `127.0.0.1`. No TLS yet.
 - 01, 02, 05, 07: `Exclude(RestServerOptionsDefault, rsoNoTableURI)` enables ORM access over REST, disabled by default in mORMot2.
 - 02, 05, 07: any client reaching port 11111 can read and write all tables.
 - Production: keep `rsoNoTableURI`, expose services only (see 04, 06, 10), add authentication and TLS.

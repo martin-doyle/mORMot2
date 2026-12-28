@@ -141,7 +141,7 @@ inherit from `TInjectableObjectRest` and access ORM via `Self.Server.Orm`.
 ### Service Client
 
 Global `RgServices: TRgServiceClient` in `rgClient.pas` provides access to all 5 interfaces.
-Initialized in `rgClient.pas` `initialization` section based on config mode.
+Created by `ConnectServices` (`rgLogin.pas`) before the main form, after a login in service mode.
 
 ```pascal
 // Usage in forms:
@@ -171,6 +171,14 @@ RunMode: TRunMode = rmLocal;  // rmLocal or rmService
 HttpHost = 'localhost';
 HttpPort = '11111';
 ```
+
+## Authentication
+
+- `TRgServer.Create(..., aAuthentication)`: `true` for any remote access, `false` only for local mode
+- Rights per group: `DenyAll` + `AllowAllByName` + `DenyByName` in `TRgServer.Create`; a new service has no access for unknown groups
+- Never create users with default passwords; `TRgServer.ResetPassword` returns a random one
+- Never log a password
+- `ListenAddress` stays `127.0.0.1` by default; use the socket server, http.sys can't be bound to an IP address
 
 ## String Types in DTOs
 
