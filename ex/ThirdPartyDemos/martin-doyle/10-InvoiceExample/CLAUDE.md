@@ -180,6 +180,13 @@ HttpPort = '11111';
 - Never log a password
 - `ListenAddress` stays `127.0.0.1` by default; use the socket server, http.sys can't be bound to an IP address
 
+## TLS
+
+- No plain HTTP to another computer, neither in the daemon (`Start`) nor in the client (`Login`): `IsThisComputer`
+- `TRgHttpClient` sets `IgnoreCertificateErrors` only because `TRgHttpSocket.OpenBind` checks the certificate itself: never use one without the other
+- SChannel ignores `CACertificatesFile` on the client side
+- Never save the private key of the CA; never commit `*.pem` or `*.key`
+
 ## String Types in DTOs
 
 - **DTO / SOA / ORM layer**: use `RawUtf8` (mORMot2 native; no conversion overhead)

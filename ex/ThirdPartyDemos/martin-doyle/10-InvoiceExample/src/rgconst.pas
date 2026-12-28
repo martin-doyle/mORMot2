@@ -48,6 +48,11 @@ const
   HttpHost = 'localhost';
   HttpPort = '11111';
   ConfigFileName = 'rechnung.config';
+  { TLS files in the program folder, written by RechnungDaemon /certificate;
+    CaFileName is the only one a client needs - never copy the private key }
+  CaFileName = 'RechnungCA.pem';
+  CertificateFileName = 'Rechnung.pem';
+  PrivateKeyFileName = 'Rechnung.key';
   { Path }
   IniDataPath = 'Data';
   { Longest texts to show, for column and field widths;
@@ -76,6 +81,7 @@ resourcestring
   mErrorPeriodOrder = 'From Date must be before or equal to To Date.';
   mErrorLogin = 'Unknown user or wrong password.';
   mErrorNoServer = 'No connection to the server %s:%s.';
+  mErrorUntrusted = 'The server %s:%s is not trusted. No password has been sent.';
   mErrorNotAllowed = 'You are not allowed to do this.';
   mErrorSession = 'Your session has expired. Please restart the application.';
   { Periods of the reports }
@@ -86,6 +92,9 @@ resourcestring
   mPeriodThisYear = 'This year';
   mPeriodLastYear = 'Last year';
   mPeriodCustom = 'Custom';
+
+{ IsThisComputer: no TLS needed, since nothing is sent over the network }
+function IsThisComputer(const aHost: string): boolean;
 
 var
   DataPath: string;
@@ -100,6 +109,11 @@ uses
   mormot.core.os,
   mormot.core.log,
   mormot.core.text;
+
+function IsThisComputer(const aHost: string): boolean;
+begin
+  Result := SameText(aHost, 'localhost') or (aHost = '127.0.0.1');
+end;
 
 begin
   ApplicationPath := Executable.ProgramFilePath;

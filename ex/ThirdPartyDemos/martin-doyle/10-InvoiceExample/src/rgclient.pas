@@ -43,13 +43,40 @@ uses
   mormot.core.base,
   mormot.core.os,
   mormot.core.interfaces,
+  mormot.core.text,
+  mormot.core.unicode,
+  mormot.crypt.factory,
+  mormot.crypt.x509,
+  mormot.net.sock,
+  mormot.net.client,
   mormot.orm.core, mormot.rest.core, mormot.soa.core,
   mormot.rest.http.client,
   rgData, rgServiceInterfaces, rgServer;
 
 type
 
-  TRgLoginResult = (lrSuccess, lrDenied, lrNoServer);
+  TRgLoginResult = (lrSuccess, lrDenied, lrNoServer, lrUntrusted);
+
+  ERgUntrustedServer = class(ESynException);
+
+  { TRgHttpSocket: accepts only a server certificate signed by CaFileName }
+
+  TRgHttpSocket = class(THttpClientSocket)
+  private
+    function CertificateError: RawUtf8;
+  public
+    { OpenBind: called for each connection, before anything is sent }
+    procedure OpenBind(const aServer, aPort: RawUtf8; doBind: boolean;
+      aTLS: boolean = false; aLayer: TNetLayer = nlTcp;
+      aSock: TNetSocket = NO_SOCKET; aReusePort: boolean = false); override;
+  end;
+
+  { TRgHttpClient }
+
+  TRgHttpClient = class(TRestHttpClientSocket)
+  protected
+    procedure InternalOpen; override;
+  end;
 
   { TRgServiceClient }
 
@@ -57,7 +84,7 @@ type
   private
     fModel: TOrmModel;
     fServer: TRgServer;
-    fHttpClient: TRestHttpClient;
+    fHttpClient: TRestHttpClientSocket;
     fCustomerService: IRgCustomerService;
     fInvoiceService: IRgInvoiceService;
     fPaymentService: IRgPaymentService;
@@ -68,7 +95,8 @@ type
     constructor CreateLocal;
     constructor CreateService;
     destructor Destroy; override;
-    { Login: the services of a remote server are only available afterwards }
+    { Login: the services of a remote server are only available afterwards.
+      Uses TLS if CaFileName exists, and always for another computer }
     function Login(const AHost, APort, AUserName, APassword: RawUtf8): TRgLoginResult;
     { LastErrorCode: HTTP status of the last remote call, 0 in local mode }
     function LastErrorCode: integer;
@@ -86,6 +114,52 @@ implementation
 
 uses
   rgConst;
+
+var
+  CaStore: ICryptStore;
+
+{ TRgHttpSocket }
+
+function TRgHttpSocket.CertificateError: RawUtf8;
+var
+  Cert: ICryptCert;
+  Validity: TCryptCertValidity;
+begin
+  Cert := CaStore.Cache.Load(Secure.GetRawCert);
+  Validity := CaStore.IsValid(Cert);
+  if Validity <> cvValidSigned then
+    Result := ToText(Validity)^
+  else if not (cuTlsServer in Cert.GetUsage) then
+    Result := 'not a server certificate'
+  else if FindPropName(Cert.GetSubjects, Server) < 0 then
+    Result := 'issued for another host'
+  else
+    Result := '';
+end;
+
+procedure TRgHttpSocket.OpenBind(const aServer, aPort: RawUtf8; doBind,
+  aTLS: boolean; aLayer: TNetLayer; aSock: TNetSocket; aReusePort: boolean);
+var
+  Error: RawUtf8;
+begin
+  inherited OpenBind(aServer, aPort, doBind, aTLS, aLayer, aSock, aReusePort);
+  Error := CertificateError;
+  if Error = '' then
+    Exit;
+  Close;
+  raise ERgUntrustedServer.CreateUtf8('%: %', [aServer, Error]);
+end;
+
+{ TRgHttpClient }
+
+procedure TRgHttpClient.InternalOpen;
+begin
+  // SChannel knows the Windows certificate store only, and not our CA file:
+  // its check is replaced by TRgHttpSocket - never set this flag without it
+  TLS^.IgnoreCertificateErrors := true;
+  fSocketClass := TRgHttpSocket;
+  inherited InternalOpen;
+end;
 
 { TRgServiceClient }
 
@@ -109,14 +183,28 @@ end;
 
 function TRgServiceClient.Login(
   const AHost, APort, AUserName, APassword: RawUtf8): TRgLoginResult;
+var
+  CaFile: TFileName;
 begin
   ReleaseServices;
   FreeAndNil(fHttpClient);
-  fHttpClient := TRestHttpClient.Create(AHost, APort, fModel);
+  CaFile := ApplicationPath + CaFileName;
+  if FileExists(CaFile) then
+  begin
+    CaStore := CryptStoreX509.New;
+    CaStore.AddFromFile(CaFile);
+    fHttpClient := TRgHttpClient.Create(AHost, APort, fModel, {https=}true);
+  end
+  else
+    // a public certificate is checked by the operating system
+    fHttpClient := TRestHttpClientSocket.Create(AHost, APort, fModel,
+      {https=}not IsThisComputer(Utf8ToString(AHost)));
   if not fHttpClient.SetUser(AUserName, APassword) then
   begin
     if fHttpClient.LastErrorCode = HTTP_FORBIDDEN then
       Result := lrDenied
+    else if fHttpClient.LastErrorException = ERgUntrustedServer then
+      Result := lrUntrusted
     else
       Result := lrNoServer;
     Exit;

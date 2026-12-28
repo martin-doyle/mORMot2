@@ -194,6 +194,31 @@ and Linux daemonization (`--fork`).
 | `Supervisor`, `Admin` | yes | yes |
 | `Guest`, others | no | no |
 
+### Access From Other Computers (TLS)
+
+```bash
+# Stop the daemon, then create the certificate for the name used by the clients
+./RechnungDaemon --certificate <hostname>
+```
+
+1. Copy `RechnungCA.pem` to the program folder of each client. Never copy `Rechnung.key`.
+2. Set `ListenAddress` in `RechnungDaemon.settings` to the IP address of the server (`""` = all).
+3. Set `HttpHost` in `src/rgConst.pas` to `<hostname>`, rebuild the client.
+4. Start the daemon.
+
+| File | Content | Belongs to |
+|------|---------|------------|
+| `Rechnung.key` | private key, not encrypted: restrict read access | server only |
+| `Rechnung.pem` | server certificate | server |
+| `RechnungCA.pem` | CA certificate | server and clients |
+
+- Valid for 825 days. Afterwards, or if the key was stolen: run `--certificate` again, copy the new `RechnungCA.pem`.
+- Public certificate instead: set `CertificateFile` and `PrivateKeyFile` (PEM), no `RechnungCA.pem` on the clients.
+- Back to local use without TLS: set `CertificateFile` and `PrivateKeyFile` to `""`, `ListenAddress` to `127.0.0.1`, delete `RechnungCA.pem` on the client.
+- Certificate set, but file missing or invalid: the daemon does not start. No fallback without TLS.
+- Delphi 7: the path of the daemon must be ASCII, otherwise it does not find the certificate.
+- Linux, macOS: needs the OpenSSL libraries (untested).
+
 ### Local Mode
 
 Set `RunMode` to `rmLocal` in `src/rgConst.pas`, rebuild the GUI and run it directly.
@@ -205,7 +230,11 @@ It embeds the server and the SQLite database. No login: whoever can read the fil
 - No default users or passwords. Stored: BCrypt/SCRAM hash only.
 - No ORM access over REST, no CORS.
 - Listens on `127.0.0.1` only: `ListenAddress` in `RechnungDaemon.settings` (`""` = all addresses).
-- **No TLS yet:** business data is sent unencrypted. Keep `127.0.0.1` until TLS is in place.
+- Any other address needs a certificate: without one, the daemon does not start.
+- The client uses TLS if `RechnungCA.pem` exists, and always for another computer. No option to ignore certificate errors.
+- The server certificate is checked for each connection, before the login: CA, dates, usage, host name.
+- The private key of the CA is never saved. No revocation list.
+- Without a certificate, data on `127.0.0.1` is not encrypted.
 - `log/` contains business data (verbose logging).
 - The login adds the tables `AuthUser` and `AuthGroup` to an existing database.
 

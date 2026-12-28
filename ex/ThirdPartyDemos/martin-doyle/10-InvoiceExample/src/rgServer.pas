@@ -42,6 +42,9 @@ uses
   SysUtils,
   mormot.core.base,
   mormot.core.os,
+  {$ifdef OSPOSIX}
+  mormot.lib.openssl11, // TLS on server and client side: SChannel on Windows
+  {$endif OSPOSIX}
   mormot.crypt.core,
   mormot.crypt.other, // BCrypt for the password hash, on server and client side
   mormot.crypt.secure,

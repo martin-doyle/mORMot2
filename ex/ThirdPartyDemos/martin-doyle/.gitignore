@@ -1,3 +1,6 @@
 # Local configuration (machine-specific paths)
 .claude.local
 bin/
+# TLS certificates and private keys
+*.pem
+*.key

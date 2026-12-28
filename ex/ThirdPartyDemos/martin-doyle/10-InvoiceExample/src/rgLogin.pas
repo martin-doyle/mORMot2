@@ -145,6 +145,8 @@ begin
     end;
     lrNoServer:
       ShowMessage(Format(mErrorNoServer, [HttpHost, HttpPort]));
+    lrUntrusted:
+      ShowMessage(Format(mErrorUntrusted, [HttpHost, HttpPort]));
   end;
 end;
 
