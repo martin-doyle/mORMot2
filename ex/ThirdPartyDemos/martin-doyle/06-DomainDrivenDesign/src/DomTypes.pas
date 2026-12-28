@@ -5,6 +5,7 @@ interface
 {$I mormot.defines.inc}
 uses
   mormot.core.base,
+  mormot.core.rtti,
   mormot.core.json,
   mormot.orm.core;
 
@@ -26,5 +27,9 @@ type
 
 implementation
 
-
+initialization
+  Rtti.RegisterFromText([
+    TypeInfo(TSample),     'Name,Question:RawUtf8',
+    TypeInfo(TSampleInfo), 'ID:TID Name:RawUtf8'
+  ]);
 end.

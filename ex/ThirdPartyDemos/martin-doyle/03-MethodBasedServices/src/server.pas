@@ -48,7 +48,7 @@ begin
       else
       begin
         Writeln('Record read OK');
-        Ctxt.Results([UTF8ToString(OrmSample.Question)]);
+        Ctxt.Results([OrmSample.Question]);
       end;
       finally
         OrmSample.Free;

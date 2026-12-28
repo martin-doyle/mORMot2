@@ -13,6 +13,7 @@ uses
   mormot.core.log,
   mormot.db.raw.sqlite3,
   mormot.orm.core,
+  mormot.rest.server,
   mormot.rest.http.server,
   data in 'data.pas',
   server in 'server.pas';
@@ -70,6 +71,8 @@ begin
   SQLite3Log.Enter(self);
   ForceDirectories(DataPath);
   Model := CreateSampleModel;
+  // remote ORM access is disabled by default: enable it for this sample only
+  Exclude(RestServerOptionsDefault, rsoNoTableURI);
   SampleServer := TSampleServer.Create(Model, DataPath + Executable.ProgramName + '.db');
   SampleServer.DB.Synchronous := smOff;
   SampleServer.DB.LockingMode := lmExclusive;

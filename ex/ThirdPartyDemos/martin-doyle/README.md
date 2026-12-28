@@ -29,3 +29,19 @@ cd <project>/src && lazbuild <project>.lpi
 # Delphi
 # Use the provided .dpr/.dproj files
 ```
+
+## Security
+
+- Demo code only: no authentication, plain HTTP.
+- 01, 02, 05, 07: `Exclude(RestServerOptionsDefault, rsoNoTableURI)` enables ORM access over REST, disabled by default in mORMot2.
+- 02, 05, 07: any client reaching port 11111 can read and write all tables.
+- Production: keep `rsoNoTableURI`, expose services only (see 04, 06, 10), add authentication and TLS.
+
+## mORMot2 Breaking Changes (2026-12-26)
+
+| Commit | Change | Adapted |
+|--------|--------|---------|
+| `ee147e8fb` | Remote ORM access disabled by default | 01, 02, 05, 07: `rsoNoTableURI` excluded |
+| `ed12f3ab3` | Base64 records from clients rejected | 06: records registered with `Rtti.RegisterFromText` (Delphi 7, FPC 3.2) |
+
+Also fixed: 03 returns `Question` as UTF-8 (Delphi 7).

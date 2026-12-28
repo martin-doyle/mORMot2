@@ -9,7 +9,7 @@ uses
   {$endif MSWINDOWS}
   Messages, SysUtils, Variants, Classes, Graphics, Controls, Forms,
   Dialogs, StdCtrls,
-  mormot.core.base, mormot.core.os, mormot.core.unicode, mormot.orm.core, mormot.rest.sqlite3, mormot.db.raw.sqlite3.static,
+  mormot.core.base, mormot.core.os, mormot.core.unicode, mormot.orm.core, mormot.rest.server, mormot.rest.sqlite3, mormot.db.raw.sqlite3.static,
   client, data;
 
 type
@@ -161,6 +161,8 @@ end;
 procedure TMainForm.FormCreate(Sender: TObject);
 begin
   Model := CreateSampleModel;
+  // remote ORM access is disabled by default: enable it for this sample only
+  Exclude(RestServerOptionsDefault, rsoNoTableURI);
   Client := TSampleClient.Create(Model, nil, ChangeFileExt(Executable.ProgramFileName,'.db'), TRestServerDB, false, '');
   Client.Server.Server.CreateMissingTables;
   RefreshNamesList;
